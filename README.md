@@ -1,0 +1,57 @@
+# Spreadsheet
+
+`ziran/spreadsheet/workbook` holds a workbook: cells with formulas, their looks, sheets,
+undo and files. Formulas come from `ziran/formula`, which follows OpenFormula.
+
+- `createWorkbook()` starts an empty document with one sheet.
+- `openWorkbook(bytes, name?)` opens `.gnumeric`, `.xlsx`, `.ods` and CSV files. The name
+  decides about CSV (`.csv`, `.tsv`, `.tab` and `.txt`), everything else shows in the
+  bytes. A file that can't be read throws an `Error` that says why.
+- `fileBytes(name)` returns the document as a `.gnumeric`, `.ods` or `.csv` file, or
+  `null` for any other name. CSV holds the first sheet.
+
+```ts
+import { createWorkbook } from "ziran/spreadsheet/workbook";
+
+const book = createWorkbook()!;
+book.setCell(0, 0, 0, "3.5");
+book.setCell(0, 1, 0, "=A1*2");
+book.cellValue(0, 1, 0);
+// 7
+```
+
+Sheets, rows and columns count from zero. `cellText` is what a person typed, `cellDisplay`
+what the cell shows and `cellValue` the result, `{ error: "#DIV/0!" }` for an error.
+
+- `editStructure(sheet, start, count, rows, insert)` inserts or deletes rows or columns.
+  Formulas, names, conditions, checks, links, charts and filters follow, also when a sheet
+  gets another name.
+- `snapshot()` and `restore(snapshot)` undo any change. A snapshot shares everything that
+  stays the same.
+- `copyRange` and `pasteRange` copy cells with their looks, also into another sheet.
+- `chart(sheet, index)` returns a chart as data: its axes, plots, series and values. This
+  module draws nothing.
+- `getObjects` and `setObjects` read and replace the drawings and controls of a sheet.
+
+## What files keep
+
+A document keeps what this module doesn't use itself. Conditions, checks, pictures and
+drawings go back into a `.gnumeric` or `.ods` file as they came. A formula that nobody can
+read keeps its text. A function that is known but not ready keeps the result from the file
+until a cell that it reads changes, and gives `#UNSUPPORTED!` from then on.
+
+From `.xlsx` files this module leaves out color scales, data bars, icon sets, the criteria
+of filters, the newest chart kinds, grouped shapes and linked pictures. OpenDocument has
+no place for some looks of `.gnumeric` files, such as a distributed alignment.
+
+A document holds up to 16,777,216 rows, 16,384 columns and 16,777,216 cells. Its texts
+take up to 1 GiB, and an unpacked file up to 512 MiB.
+
+## In C
+
+`workbook.h` is the same module in plain C99 without the ZX runtime. `tests/run.py` builds
+it with the system compiler and its sanitizers. The tests calculate, undo, save, damage and
+open documents, among them files made to use up memory. `tests/values.py` runs the same
+cases and documents on ZX, as native code and in Chromium and compares every result.
+
+All documents in `tests` are made up.

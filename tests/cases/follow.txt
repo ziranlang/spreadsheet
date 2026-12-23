@@ -1,0 +1,78 @@
+# Conditions, checks, links, charts, filters and page breaks follow the cells they name.
+
+open follow.xlsx
+rule B2	B2>C2
+rule B5	B5>C5
+rule C2	$G$1
+rule D2	$F$1:$F$2
+rule Other!B1	Data!$B$4>5
+link H1	Data!B4
+chart Other	'Data'!$A$2:$A$5 'Data'!$B$2:$B$5 'Data'!$A$2:$A$5 'Data'!$C$2:$C$5
+filter Data	A1:D5
+breaks Data	3
+
+# Two rows more after the first.
+rows 2 2
+rule B2	
+rule B4	B4>C4
+rule B7	B7>C7
+rule C4	$G$1
+rule D4	$F$1:$F$4
+rule Other!B1	Data!$B$6>5
+link H1	Data!B6
+chart Other	'Data'!$A$4:$A$7 'Data'!$B$4:$B$7 'Data'!$A$4:$A$7 'Data'!$C$4:$C$7
+filter Data	A1:D7
+breaks Data	5
+undo
+rule B2	B2>C2
+rule D2	$F$1:$F$2
+rule Other!B1	Data!$B$4>5
+chart Other	'Data'!$A$2:$A$5 'Data'!$B$2:$B$5 'Data'!$A$2:$A$5 'Data'!$C$2:$C$5
+filter Data	A1:D5
+breaks Data	3
+
+# Rows in the middle get the rules of the row before them.
+rows 4 1
+rule B3	B3>C3
+rule B4	B4>C4
+rule B6	B6>C6
+rule Other!B1	Data!$B$5>5
+chart Other	'Data'!$A$2:$A$6 'Data'!$B$2:$B$6 'Data'!$A$2:$A$6 'Data'!$C$2:$C$6
+undo
+
+# The first row goes, and what named it.
+rows 1 -1
+rule B1	B1>C1
+rule C1	#REF!
+rule D1	$F$1:$F$1
+rule Other!B1	Data!$B$3>5
+chart Other	'Data'!$A$1:$A$4 'Data'!$B$1:$B$4 'Data'!$A$1:$A$4 'Data'!$C$1:$C$4
+filter Data	A1:D4
+breaks Data	2
+undo
+
+columns 2 1
+rule C2	C2>D2
+rule D2	$H$1
+rule E2	$G$1:$G$2
+rule Other!B1	Data!$C$4>5
+link I1	Data!C4
+filter Data	A1:E5
+breaks Data	3
+undo
+columns 1 -1
+rule A2	A2>B2
+rule Other!B1	Data!$A$4>5
+undo
+
+rename Data	My shop
+rule Other!B1	'My shop'!$B$4>5
+link My shop!H1	'My shop'!B4
+chart Other	'My shop'!$A$2:$A$5 'My shop'!$B$2:$B$5 'My shop'!$A$2:$A$5 'My shop'!$C$2:$C$5
+drop My shop
+rule Other!B1	#REF!>5
+chart Other	#REF! #REF! #REF! #REF!
+undo
+undo
+rule Other!B1	Data!$B$4>5
+link H1	Data!B4

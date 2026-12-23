@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "imageFormat": "ZX01",
+  "name": "ziran/spreadsheet",
+  "license": "BSD-3-Clause",
+  "description": "Spreadsheet documents with calculation, looks, undo and files.",
+  "dependencies": {
+    "ziran/csv": "0edbe9aaeae9d8889727afa9c49037e4d96d11c0",
+    "ziran/formula": "5997d1e74539e8797b08be632885731db4e33dc7",
+    "ziran/zip": "068bd9920e3238298a9d5a07334008bbe0b5e7fb"
+  },
+  "entries": {
+    "workbook": {
+      "source": "workbook.c",
+      "kind": "library"
+    }
+  },
+  "hosts": {
+    "include": [
+      "workbook.h"
+    ]
+  },
+  "assets": [
+    "LICENSE"
+  ]
+}

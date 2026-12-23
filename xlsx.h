@@ -1,0 +1,64 @@
+#ifndef ZIRAN_SPREADSHEET_XLSX_H
+#define ZIRAN_SPREADSHEET_XLSX_H
+
+/* Shared by the parts of the .xlsx reader. Section numbers are those of ECMA-376
+ * part 1. Files in the strict form use other namespaces for the same elements. */
+
+#include "files.h"
+
+enum { MAIN = 1, OFFICE_RELATIONS, PACKAGE_RELATIONS, DRAWING, PLACES, CHART, CORE };
+
+extern const XmlSpace xlsx_spaces[];
+
+/* Part 2, 9.3: what a part of the package points to. */
+typedef struct {
+  /* TYPE is the last word of the address that names the kind. */
+  const char *id, *type, *target;
+  bool external;
+} Relation;
+
+typedef struct {
+  Relation *items;
+  int32_t count, room;
+} Relations;
+
+typedef struct {
+  const char *text;
+  size_t length;
+  const char *marks;
+} SharedText;
+
+/* What styles.xml and the theme say. LOOKS are the cell formats, COLORS the palette
+ * and OVERLAYS the changes that conditions make, as elements of a .gnumeric file. */
+typedef struct {
+  const WorkbookLook **looks;
+  int32_t look_count, look_room;
+  const char **overlays;
+  int32_t overlay_count, overlay_room;
+  uint32_t theme[12];
+  uint32_t palette[64];
+} XlsxLooks;
+
+bool xlsx_read_looks(Package *package, const char *theme, const char *styles,
+                     XlsxLooks *looks);
+void xlsx_free_looks(XlsxLooks *looks);
+void xlsx_relations(Package *package, const char *part, Relations *relations);
+const Relation *xlsx_relation(const Relations *relations, const char *id);
+/* The first part of a kind inside the package, or NULL. */
+const char *xlsx_target(const Relations *relations, const char *type);
+
+/* The objects of a sheet, 20.5, added to a list. PICTURES gets the pictures. */
+bool xlsx_read_drawing(Package *package, const XlsxLooks *looks, const char *part,
+                       int32_t sheet, Drawings *objects, Pictures *pictures);
+/* Writes the chart of a part as an object. False when it holds none we know. */
+bool xlsx_read_chart(Package *package, const XlsxLooks *looks, const char *part,
+                     const char *place, XmlText *out);
+/* The lines of a text in a drawing, 21.1.2. */
+void read_paragraphs(XmlReader *xml, XmlText *text);
+/* The color in a:solidFill and its like, 20.1.2.3, as 0xRRGGBBAA. */
+uint32_t xlsx_drawing_color(XmlReader *xml, const XlsxLooks *looks);
+
+/* The color that the current element describes, or OTHERWISE. */
+uint32_t xlsx_color(const Package *package, const XlsxLooks *looks, uint32_t otherwise);
+
+#endif

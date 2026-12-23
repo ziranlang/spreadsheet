@@ -1,0 +1,91 @@
+# A formula in a file, what it is here, and what a file gets from it (OpenFormula 1.3,
+# chapter 5). A question mark stands for a formula that is not read.
+of:=[$'It''s a'.B2]	='It''s a'!B2	of:=[$'It''s a'.B2]
+of:=[Data.B2:.C3]	=Data!B2:C3	of:=[$Data.B2:.C3]
+of:=SUM([$Data.$B$2:$F.C3])	=SUM(Data:F!$B$2:C3)	of:=SUM([$Data.$B$2:$F.C3])
+of:=SUM([.A200];[.B200:.C201])	=SUM(A200,B200:C201)	of:=SUM([.A200];[.B200:.C201])
+of:=SUM([.A200]~[.B200])	=SUM((A200,B200))	of:=SUM(([.A200]~[.B200]))
+of:=SUM([.A150:.C152]![.B151:.D153])	=SUM(A150:C152 B151:D153)	of:=SUM([.A150:.C152]![.B151:.D153])
+of:={1;2|3;4}	={1,2;3,4}	of:={1;2|3;4}
+of:=[.A1:.B2]*2	=A1:B2*2	of:=[.A1:.B2]*2
+of:=SUM([.A:.B])	=SUM(A:B)	of:=SUM([.A:.B])
+of:=SUM([.1:.2])	=SUM(1:2)	of:=SUM([.1:.2])
+of:=[.#REF!]	=#REF!	of:=#REF!
+of:=SUM([.A1:.#REF!])	=SUM(#REF!)	of:=SUM(#REF!)
+of:=[#REF!.A1]	=#REF!	of:=#REF!
+of:=TRUE()	=TRUE	of:=TRUE()
+of:=#N/A	=#N/A	of:=#N/A
+of:=2^3^2	=(2^3)^2	of:=(2^3)^2
+of:=-2^2	=-2^2	of:=-2^2
+of:=2^-1	=2^-1	of:=2^-1
+of:=CEILING([.A200];2)	=CEILING.MATH(A200,2)	of:=CEILING([.A200];2)
+of:=CEILING([.A200];2;0)	=CEILING.MATH(A200,2,0)	of:=CEILING([.A200];2;0)
+of:=CEILING([.A200];2;1)	=CEILING(A200,2)	of:=COM.MICROSOFT.CEILING([.A200];2)
+of:=CEILING([.A200])	=CEIL(A200)	of:=CEILING([.A200])
+of:=FLOOR([.A200];2)	=FLOOR.MATH(A200,2)	of:=FLOOR([.A200];2)
+of:=FLOOR([.A200];2;1)	=FLOOR(A200,2)	of:=COM.MICROSOFT.FLOOR([.A200];2)
+of:=FLOOR([.A200])	=FLOOR.MATH(A200)	of:=FLOOR([.A200])
+of:=TIME(25;0;0)	=ODF.TIME(25,0,0)	of:=TIME(25;0;0)
+of:=SUMPRODUCT([.A200];[.B200])	=ODF.SUMPRODUCT(A200,B200)	of:=SUMPRODUCT([.A200];[.B200])
+of:=COM.MICROSOFT.CONCAT("a";"b")	=CONCAT("a","b")	of:=COM.MICROSOFT.CONCAT("a";"b")
+of:=COM.MICROSOFT.F.DIST(1;2;3;1)	=F.DIST(1,2,3,1)	of:=COM.MICROSOFT.F.DIST(1;2;3;1)
+of:=LEGACY.CHIDIST(1;2)	=CHIDIST(1,2)	of:=LEGACY.CHIDIST(1;2)
+of:=CHISQDIST(1;2)	=CHISQDIST(1,2)	of:=CHISQDIST(1;2)
+of:=LEGACY.NORMSDIST(1)	=NORMSDIST(1)	of:=LEGACY.NORMSDIST(1)
+of:=FDIST(1;2;3)	=F.DIST(1,2,3)	of:=COM.MICROSOFT.F.DIST(1;2;3)
+of:=B(5;0.5;1;2)	=BINOM.DIST.RANGE(5,0.5,1,2)	of:=B(5;0.5;1;2)
+of:=PDURATION(0.1;1;2)	=G_DURATION(0.1,1,2)	of:=PDURATION(0.1;1;2)
+of:=ORG.LIBREOFFICE.RAWSUBTRACT(5;1)	=ORG.LIBREOFFICE.RAWSUBTRACT(5,1)	of:=ORG.LIBREOFFICE.RAWSUBTRACT(5;1)
+of:=ORG.OPENOFFICE.DAYSINMONTH([.A200])	=ORG.OPENOFFICE.DAYSINMONTH(A200)	of:=ORG.OPENOFFICE.DAYSINMONTH([.A200])
+of:=ORG.LIBREOFFICE.XLOOKUP(1;[.A200];[.B200])	=XLOOKUP(1,A200,B200)	of:=COM.MICROSOFT.XLOOKUP(1;[.A200];[.B200])
+of:=ORG.LIBREOFFICE.WEEKS(1;20;1)	=ORG.LIBREOFFICE.WEEKS(1,20,1)	of:=ORG.LIBREOFFICE.WEEKS(1;20;1)
+of:=Rate*2	=Rate*2	of:=Rate*2
+of:=Twice	=Twice	of:=Twice
+of:=$$Rate	=Rate	of:=Rate
+of:=['file:///tmp/x.ods'#$Sheet1.A1]	?	of:=
+of:=FOO(1)	=FOO(1)	of:=FOO(1)
+of:=FORMULA([.A200])	=GET.FORMULA(A200)	of:=FORMULA([.A200])
+oooc:=SUM([.A200];[.B200])	=SUM(A200,B200)	of:=SUM([.A200];[.B200])
+oooc:=IF(1=1;"a;b";{1;2|3})	=IF(1=1,"a;b",{1,2;3})	of:=IF(1=1,"a;b",{1,2;3})
+msoxl:=SUM(A200,B200)	=SUM(A200,B200)	of:=SUM([.A200];[.B200])
+=SUM([.A200];1)	=SUM(A200,1)	of:=SUM([.A200];1)
+of:=IF([.A200];;2)	=IF(A200,,2)	of:=IF([.A200];;2)
+of:= SUM( [.A200] ; 1 )	= SUM( A200 , 1 )	of:= SUM( [.A200] ; 1 )
+of:="a[.B1]"	="a[.B1]"	of:="a[.B1]"
+of:=ERRORTYPE([.A200])	=ERROR.TYPE(A200)	of:=ERRORTYPE([.A200])
+of:=COM.MICROSOFT.ERROR.TYPE([.A200])	=ERROR.TYPE(A200)	of:=ERRORTYPE([.A200])
+of:=HYPERLINK("https://example.org";"x")	=HYPERLINK("https://example.org","x")	of:=HYPERLINK("https://example.org";"x")
+of:=MULTIPLE.OPERATIONS([.A200];[.B200];[.C200])	=MULTIPLE.OPERATIONS(A200,B200,C200)	of:=MULTIPLE.OPERATIONS([.A200];[.B200];[.C200])
+of:=[Data.B2] + 1	=Data!B2 + 1	of:=[$Data.B2] + 1
+of:=AVERAGE([.B1:.B2])%	=AVERAGE(B1:B2)%	of:=AVERAGE([.B1:.B2])%
+of:=[.A200]=""	=A200=""	of:=[.A200]=""
+of:=NEGBINOMDIST(1;2;0.5)	=NEGBINOMDIST(1,2,0.5)	of:=NEGBINOMDIST(1;2;0.5)
+of:=BINOM.DIST.RANGE(5;0.5;1)	=BINOM.DIST.RANGE(5,0.5,1)	of:=B(5;0.5;1)
+of:=2^-1^2	=(2^-1)^2	of:=(2^-1)^2
+of:=(1+2^3^2)*4	=(1+(2^3)^2)*4	of:=(1+(2^3)^2)*4
+of:=SUM([.A1]~[.B1];2)	=SUM((A1,B1),2)	of:=SUM(([.A1]~[.B1]);2)
+of:=$Data.Rate	=Data!Rate	of:=$Data.Rate
+of:=$'It''s'.Rate	='It''s'!Rate	of:=$'It''s'.Rate
+of:=[$'It''s a'.A1:.B2]	='It''s a'!A1:B2	of:=[$'It''s a'.A1:.B2]
+of:=[$Data.$A:.$A]	=Data!$A:$A	of:=[$Data.$A:.$A]
+of:=[$F.A150:$Data.A150]	=F:Data!A150	of:=[$F.A150:$Data.A150]
+of:=COM.MICROSOFT.CEILING([.A1];2)	=CEILING(A1,2)	of:=COM.MICROSOFT.CEILING([.A1];2)
+of:=CEILING(1;SUM(1;2);1)	=CEILING(1,SUM(1,2))	of:=COM.MICROSOFT.CEILING(1;SUM(1;2))
+of:=[.C$1:.C$1048576]	=C:C	of:=[.C:.C]
+of:=[.$A100:.$XFD101]	=100:101	of:=[.100:.101]
+of:={1;TRUE();"a|b"|2;#N/A;-3}	={1,TRUE,"a|b";2,#N/A,-3}	of:={1;TRUE();"a|b"|2;#N/A;-3}
+of:=IF([.A1]=1;"x;y";[.B1]!)	?	of:=
+of:=1.5E-7+.5	=1.5E-7+.5	of:=1.5E-7+.5
+of:==[.A1]	=A1	of:=[.A1]
+of:=([.A1]~[.B1])	=(A1,B1)	of:=([.A1]~[.B1])
+of:=[.A1]>=[.B1]	=A1>=B1	of:=[.A1]>=[.B1]
+of:=[.C$1:.C$65536]	=C:C	of:=[.C:.C]
+of:=2^(3^2)	=2^(3^2)	of:=2^(3^2)
+of:=SUM([.A1:.B2]![.B2:.C3];1)*INDEX([.A1:.B2];1)	=SUM(A1:B2 B2:C3,1)*INDEX(A1:B2,1)	of:=SUM([.A1:.B2]![.B2:.C3];1)*INDEX([.A1:.B2];1)
+of:=SUM([.A1:.B2]!Rate)	=SUM(A1:B2 Rate)	of:=SUM([.A1:.B2]!Rate)
+of:=[.B1]!!'Label'	?	of:=
+of:=SUM(1;	?	of:=
+of:=1+	?	of:=
+of:=[.A1	?	of:=
+of:="open	?	of:=
+of:=((1)	?	of:=

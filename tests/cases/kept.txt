@@ -1,0 +1,81 @@
+# Formulas with functions that are not there yet show the result of the file until
+# something they read changes. PDURATION and the REGEX functions stand for these.
+
+open kept.xlsx
+B1	TRUE
+C1	42.50
+B2	77
+C2	154
+B3	abc
+C3	abc!
+B4	x2.5
+C5	31
+B7	seven
+text B4	=REGEXREPLACE(A4,"4","x")
+text C5	=Prices[Sum]
+# What reads the clock may have been true only when the file was saved.
+B5	#UNSUPPORTED!
+B6	#UNSUPPORTED!
+
+# A change elsewhere leaves the result alone, unless nobody knows what the formula reads.
+set F9	1
+B2	77
+B4	x2.5
+C5	#UNSUPPORTED!
+undo
+
+# A change of what it reads, even through another formula, does not.
+set A1	13
+B1	TRUE
+B2	#UNSUPPORTED!
+C2	#UNSUPPORTED!
+B4	#UNSUPPORTED!
+C1	43
+undo
+B2	77
+C2	154
+B4	x2.5
+set D1	abc
+B3	#UNSUPPORTED!
+undo
+B3	abc
+
+# Rows and sheets move without a change of values.
+rows 1 2
+B4	77
+B6	x2.5
+text B6	=REGEXREPLACE(A6,"4","x")
+B9	#UNSUPPORTED!
+undo
+B7	seven
+rename Kept	Other name
+B2	77
+duplicate Other name	Second
+Second!B2	77
+set Second!A1	1
+Second!B2	#UNSUPPORTED!
+B2	77
+undo
+undo
+undo
+
+# A copy reads other cells.
+copy B4	E4
+E4	#UNSUPPORTED!
+undo
+
+# Typing the formula again asks for a new result.
+set B2	=PDURATION(0.025,A1,A2)*0+77
+B2	#UNSUPPORTED!
+undo
+
+save gnumeric
+B1	TRUE
+B2	77
+B3	abc
+B4	x2.5
+B7	seven
+B6	#UNSUPPORTED!
+C2	154
+set A2	11
+B2	#UNSUPPORTED!
