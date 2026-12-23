@@ -385,7 +385,7 @@ Workbook *workbook_open(const WorkbookHost *host, const unsigned char *bytes,
   loader.book = workbook_create(host);
   Workbook *book = loader.book;
   if (book) {
-    workbook_drop_sheet(book->sheets[0]);
+    workbook_drop_sheet(book, book->sheets[0]);
     book->sheet_count = 0;
     bool good = read_file(&loader, bytes, length) && !book->failed;
     if (good && !book->sheet_count) {

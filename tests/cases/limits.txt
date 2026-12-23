@@ -1,0 +1,10 @@
+# One calculation holds at most FORMULA_MEMORY. The document works on after an error.
+
+new
+set A1	=SUMPRODUCT(--(REPT("x",1000000)&ROW(A1:A100)<>"x"))
+A1	100
+set A2	=SUMPRODUCT(--(REPT("x",1000000)&ROW(A1:A1000)<>"x"))
+A2	#MEMORY!
+text A2	=SUMPRODUCT(--(REPT("x",1000000)&ROW(A1:A1000)<>"x"))
+set A3	=A1+1
+A3	101

@@ -524,13 +524,24 @@ static void each_cell(void *state, int32_t sheet, const FormulaArea *area,
   }
 }
 
+/* Text beyond WORKBOOK_RESULTS becomes an error, so that a small file full of REPT
+ * can't fill the memory. */
+static bool set_result(Workbook *book, Cell *cell, const Value *value) {
+  Value zero = number_value(0), memory = error_value(FORMULA_ERROR_MEMORY);
+  if (value->kind == FORMULA_EMPTY) {
+    value = &zero;
+  } else if (value->kind == FORMULA_TEXT &&
+             book->result_bytes + value->length > WORKBOOK_RESULTS) {
+    value = &memory;
+  }
+  return workbook_set_value(book, cell, value);
+}
+
 static bool store_result(Workbook *book, const User *user, const Value *result) {
   Cell *cell = user->cell;
   const ArrayPart *part = cell->part;
-  Value zero = number_value(0);
   if (!part) {
-    return workbook_set_value(book, cell,
-                              result->kind == FORMULA_EMPTY ? &zero : result);
+    return set_result(book, cell, result);
   }
   Value missing = error_value(FORMULA_ERROR_MISSING);
   const FormulaMatrix *matrix =
@@ -548,9 +559,7 @@ static bool store_result(Workbook *book, const User *user, const Value *result) 
                   ? &matrix->values[row * matrix->columns + column]
                   : &missing;
     }
-    good =
-        workbook_set_value(book, item, value->kind == FORMULA_EMPTY ? &zero : value) &&
-        good;
+    good = set_result(book, item, value) && good;
   }
   return good;
 }

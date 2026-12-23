@@ -49,7 +49,7 @@ void workbook_free(Workbook *book) {
     return;
   }
   for (int32_t at = 0; at < book->sheet_count; at++) {
-    workbook_drop_sheet(book->sheets[at]);
+    workbook_drop_sheet(book, book->sheets[at]);
   }
   free(book->sheets);
   drop_names(book->names);
@@ -132,9 +132,9 @@ static void drop_objects(Objects *objects) {
   }
 }
 
-void workbook_drop_sheet(Sheet *sheet) {
+void workbook_drop_sheet(Workbook *book, Sheet *sheet) {
   if (sheet && --sheet->references == 0) {
-    workbook_drop_cells(&sheet->cells);
+    workbook_drop_cells(book, &sheet->cells);
     workbook_drop_looks(sheet->looks);
     workbook_drop_sizes(sheet->rows);
     workbook_drop_sizes(sheet->columns);
@@ -188,7 +188,7 @@ static bool place_sheet(Workbook *book, Sheet *sheet, int32_t at) {
                                      book->sheet_count, sizeof(Sheet *));
   book->sheets = sheets;
   if (!room) {
-    workbook_drop_sheet(sheet);
+    workbook_drop_sheet(book, sheet);
     return false;
   }
   memmove(&book->sheets[at + 1], &book->sheets[at],
@@ -325,7 +325,7 @@ static void follow_cells(Workbook *book, int32_t at, WorkbookClip *clip,
     }
   }
   workbook_drop_formula(last.next);
-  workbook_drop_cells(&cells);
+  workbook_drop_cells(book, &cells);
 }
 
 /* Changes formulas for the new name of a sheet, or NULL for a deleted one. */
@@ -440,7 +440,7 @@ bool workbook_duplicate_sheet(Workbook *book, int32_t at, const char *name) {
   copy->visible = true;
   copy->name = workbook_text(book, name, strlen(name));
   if (!copy->name) {
-    workbook_drop_sheet(copy);
+    workbook_drop_sheet(book, copy);
     return false;
   }
   /* Results belong to one place, so formulas are not shared between sheets. */
@@ -454,7 +454,7 @@ bool workbook_duplicate_sheet(Workbook *book, int32_t at, const char *name) {
   }
   if (book->failed || !place_sheet(book, copy, at + 1)) {
     if (book->failed) {
-      workbook_drop_sheet(copy);
+      workbook_drop_sheet(book, copy);
     }
     return false;
   }
@@ -522,7 +522,7 @@ bool workbook_delete_sheet(Workbook *book, int32_t at) {
   follow_sheet(book, gone.old, NULL);
   change_names(book, rename_text, &gone);
   workbook_unlink(book);
-  workbook_drop_sheet(sheet);
+  workbook_drop_sheet(book, sheet);
   return workbook_changed(book);
 }
 
@@ -1430,7 +1430,7 @@ static bool change_structure(Workbook *book, int32_t at, bool rows, int32_t star
     workbook_changed(book);
   }
   for (int32_t i = 0; made && i < book->sheet_count; i++) {
-    workbook_drop_cells(&made[i]);
+    workbook_drop_cells(book, &made[i]);
   }
   free(made);
   free(changed);
@@ -1638,7 +1638,7 @@ bool workbook_merge(Workbook *book, int32_t at, const WorkbookArea *area) {
       }
     }
   }
-  workbook_drop_cells(&cells);
+  workbook_drop_cells(book, &cells);
   return sheet && workbook_add_merge(book, sheet, area) && workbook_changed(book);
 }
 
@@ -1746,10 +1746,9 @@ int32_t workbook_step_cells(const WorkbookStep *step) {
 }
 
 void workbook_step_free(Workbook *book, WorkbookStep *step) {
-  (void)book;
   if (step) {
     for (int32_t at = 0; at < step->count; at++) {
-      workbook_drop_sheet(step->sheets[at]);
+      workbook_drop_sheet(book, step->sheets[at]);
     }
     free(step->sheets);
     drop_names(step->names);
@@ -1818,7 +1817,7 @@ bool workbook_restore(Workbook *book, const WorkbookStep *step) {
     workbook_unlink(book);
   }
   for (int32_t at = 0; at < book->sheet_count; at++) {
-    workbook_drop_sheet(book->sheets[at]);
+    workbook_drop_sheet(book, book->sheets[at]);
   }
   free(book->sheets);
   book->sheets = sheets;

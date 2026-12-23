@@ -86,7 +86,7 @@ void workbook_clip_free(WorkbookClip *clip) {
   if (*place) {
     *place = clip->next;
   }
-  workbook_drop_cells(&clip->cells);
+  workbook_drop_cells(clip->book, &clip->cells);
   workbook_drop_looks(clip->looks);
   workbook_drop_merges(clip->merges);
   free(clip);
@@ -157,6 +157,6 @@ bool workbook_paste(Workbook *book, int32_t at, int32_t row, int32_t column,
       touch_all(book, at, &clip->cells, NULL, row, column);
     }
   }
-  workbook_drop_cells(&old);
+  workbook_drop_cells(book, &old);
   return sheet && workbook_changed(book);
 }

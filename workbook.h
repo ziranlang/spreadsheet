@@ -14,6 +14,9 @@
 #define WORKBOOK_CELLS 16777216
 /* The texts of all cells in a file together. */
 #define WORKBOOK_BYTES 1073741824
+/* The texts that all formulas of a document give together. A result beyond this is an
+ * error in its cell, and the formula stays. */
+#define WORKBOOK_RESULTS 268435456
 #define WORKBOOK_LOOKS 65536
 #define WORKBOOK_NAME_LENGTH 31
 

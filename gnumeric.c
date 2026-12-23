@@ -740,7 +740,7 @@ static bool read_sheet(Input *in) {
       in->after.length ? workbook_text(book, in->after.text, in->after.length) : NULL;
   sheet->name = loader_sheet_name(in->loader, sheet->name);
   if (!good || book->failed || !sheet->name) {
-    workbook_drop_sheet(sheet);
+    workbook_drop_sheet(book, sheet);
     return false;
   }
   return workbook_append_sheet(book, sheet);

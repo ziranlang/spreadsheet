@@ -308,6 +308,8 @@ struct Workbook {
   uint32_t circles;
   Arena arena;
   Arena answers;
+  /* What WORKBOOK_RESULTS limits: the calculated texts of all cells and snapshots. */
+  size_t result_bytes;
   /* The last formula of workbook_chart_value. */
   FormulaTree *asked;
   uint32_t stamp;
@@ -340,7 +342,7 @@ Cell *workbook_moved_cell(Workbook *book, const Cell *cell, Formula *formula);
 /* Remembers VALUE as the result a file gave, or none. */
 bool workbook_save_result(Workbook *book, Cell *cell, const Value *value,
                           uint64_t inputs);
-void workbook_drop_cell(Cell *cell);
+void workbook_drop_cell(Workbook *book, Cell *cell);
 /* Copies a value with its text into a cell. */
 bool workbook_set_value(Workbook *book, Cell *cell, const Value *value);
 
@@ -348,7 +350,7 @@ Cell *workbook_find(const Cells *cells, int32_t row, int32_t column);
 /* Takes CELL over. NULL removes what is there. */
 bool workbook_store(Workbook *book, Cells *cells, int32_t row, int32_t column,
                     Cell *cell);
-void workbook_drop_cells(Cells *cells);
+void workbook_drop_cells(Workbook *book, Cells *cells);
 Cells workbook_hold_cells(const Cells *cells);
 Cursor workbook_cursor(const Cells *cells, const WorkbookArea *area);
 Cell *workbook_next(Cursor *cursor);
@@ -438,7 +440,7 @@ int32_t workbook_find_sheet(const Workbook *book, const char *name, size_t lengt
 Sheet *workbook_edit(Workbook *book, int32_t sheet);
 Sheet *workbook_new_sheet(Workbook *book, const char *name);
 bool workbook_append_sheet(Workbook *book, Sheet *sheet);
-void workbook_drop_sheet(Sheet *sheet);
+void workbook_drop_sheet(Workbook *book, Sheet *sheet);
 bool workbook_changed(Workbook *book);
 void workbook_prepare(Workbook *book);
 /* The text of a formula as the cell at a place shows it. */

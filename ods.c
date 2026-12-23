@@ -777,7 +777,7 @@ static bool fill_cells(SheetInput *of, const WorkbookArea *area, const Value *va
         same->references++;
         if (++in->loader->cells > WORKBOOK_CELLS) {
           in->loader->problem = "The document has too many cells";
-          workbook_drop_cell(same);
+          workbook_drop_cell(in->book, same);
           return false;
         }
         if (!workbook_store(in->book, &of->sheet->cells, row, column, same)) {

@@ -45,7 +45,8 @@ of filters, the newest chart kinds, grouped shapes and linked pictures. OpenDocu
 no place for some looks of `.gnumeric` files, such as a distributed alignment.
 
 A document holds up to 16,777,216 rows, 16,384 columns and 16,777,216 cells. Its texts
-take up to 1 GiB, and an unpacked file up to 512 MiB.
+take up to 1 GiB, and an unpacked file up to 512 MiB. The texts that formulas give take up
+to 256 MiB together. A result beyond that is `#MEMORY!`, and the formula stays.
 
 ## In C
 

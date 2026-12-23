@@ -81,6 +81,10 @@ GNUMERIC = {
         cell(0, "aaaaaaaa"), *(cell(i, f"=A{i}&amp;A{i}") for i in range(1, 60))
     ),
     "repeated-text": cells(*(cell(i, '=REPT("x",1000000000)') for i in range(20))),
+    "long-results": cells(*(cell(i, '=REPT("x",1000000)&amp;ROW()') for i in range(300))),
+    "long-array": cells(
+        cell(0, '=SUM(LEN(REPT("x",1000000)&amp;ROW(A1:A100000)))', 0, ' Rows="1" Cols="1"')
+    ),
     "sheets": workbook("".join(sheet("", f"S{i}") for i in range(100000))),
     "names-in-circles": workbook(
         sheet(f"<gnm:Cells>{cell(0, '=n0')}</gnm:Cells>"),

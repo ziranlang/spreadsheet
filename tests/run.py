@@ -79,7 +79,7 @@ def programs(name: str) -> list[tuple[list[str], str | None]]:
     if name == "random":
         return [([tool, str(1 + 60 * at), "60"], None) for at in range(4)]
     if name == "steps":
-        return [([tool, str(CASES / name)], None) for name in ("kept.txt", "follow.txt")]
+        return [([tool, str(CASES / name)], None) for name in STEPS]
     if name in ("ods_formats", "ods_formulas"):
         return [([tool], (CASES / f"{name}.txt").read_text())]
     if name == "files":
@@ -108,6 +108,7 @@ def programs(name: str) -> list[tuple[list[str], str | None]]:
     return [([sys.executable, str(HERE / "compare_xml.py"), str(BUILD / "xml")], None)]
 
 
+STEPS = "kept.txt follow.txt limits.txt".split()
 SUITES = "random steps ods_formats ods_formulas files damaged hostile xml".split()
 
 

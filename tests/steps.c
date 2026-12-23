@@ -10,6 +10,7 @@
  *   undo                    takes the last change back
  *   A1<TAB>12               compares the text a cell shows
  *   text A1<TAB>=B1+1       compares the text for editing
+ *   rule, link, chart, filter and breaks compare what other parts refer to
  *
  * A cell of another sheet is written as Name!A1. */
 

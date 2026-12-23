@@ -105,9 +105,19 @@ static void drop_value(Value *value) {
   *value = empty_value();
 }
 
+/* The bytes of a calculated text. A cell never gets another formula. */
+static size_t result_bytes(const Cell *cell) {
+  return cell->formula && cell->value.kind == FORMULA_TEXT ? cell->value.length : 0;
+}
+
+static void drop_content(Workbook *book, Cell *cell) {
+  book->result_bytes -= result_bytes(cell);
+  drop_value(&cell->value);
+}
+
 bool workbook_set_value(Workbook *book, Cell *cell, const Value *value) {
   if (value->kind != FORMULA_TEXT) {
-    drop_value(&cell->value);
+    drop_content(book, cell);
     cell->value = *value;
     return true;
   }
@@ -115,13 +125,14 @@ bool workbook_set_value(Workbook *book, Cell *cell, const Value *value) {
   if (text) {
     memcpy(text, value->as.text, value->length);
   }
-  drop_value(&cell->value);
+  drop_content(book, cell);
   if (!text) {
     cell->value = error_value(FORMULA_ERROR_MEMORY);
     return false;
   }
   cell->value = *value;
   cell->value.as.text = text;
+  book->result_bytes += result_bytes(cell);
   return true;
 }
 
@@ -143,7 +154,7 @@ Cell *workbook_new_cell(Workbook *book, const Value *value, Formula *formula,
     }
   }
   if ((part && !cell->part) || (value && !workbook_set_value(book, cell, value))) {
-    workbook_drop_cell(cell);
+    workbook_drop_cell(book, cell);
     return NULL;
   }
   return cell;
@@ -187,9 +198,9 @@ Cell *workbook_moved_cell(Workbook *book, const Cell *cell, Formula *formula) {
   return moved;
 }
 
-void workbook_drop_cell(Cell *cell) {
+void workbook_drop_cell(Workbook *book, Cell *cell) {
   if (cell && --cell->references == 0) {
-    drop_value(&cell->value);
+    drop_content(book, cell);
     drop_saved(cell->saved);
     workbook_drop_formula(cell->formula);
     free(cell->part);
@@ -199,34 +210,34 @@ void workbook_drop_cell(Cell *cell) {
 
 /* ----------------------------------------------------------------------------- rows */
 
-static void drop_row(Row *row) {
+static void drop_row(Workbook *book, Row *row) {
   if (row && --row->references == 0) {
     for (int32_t at = 0; at < row->count; at++) {
-      workbook_drop_cell(row->slots[at].cell);
+      workbook_drop_cell(book, row->slots[at].cell);
     }
     free(row->slots);
     free(row);
   }
 }
 
-static void drop_page(Page *page, int level) {
+static void drop_page(Workbook *book, Page *page, int level) {
   if (!page || --page->references > 0) {
     return;
   }
   for (int at = 0; at < 256; at++) {
     if (page->items[at]) {
       if (level) {
-        drop_page(page->items[at], level - 1);
+        drop_page(book, page->items[at], level - 1);
       } else {
-        drop_row(page->items[at]);
+        drop_row(book, page->items[at]);
       }
     }
   }
   free(page);
 }
 
-void workbook_drop_cells(Cells *cells) {
-  drop_page(cells->root, 2);
+void workbook_drop_cells(Workbook *book, Cells *cells) {
+  drop_page(book, cells->root, 2);
   memset(cells, 0, sizeof *cells);
 }
 
@@ -345,7 +356,7 @@ bool workbook_store(Workbook *book, Cells *cells, int32_t row, int32_t column,
   }
   if (cell && !old && cells->count >= WORKBOOK_CELLS) {
     book->failed = true;
-    workbook_drop_cell(cell);
+    workbook_drop_cell(book, cell);
     return false;
   }
   void *root = cells->root;
@@ -355,13 +366,13 @@ bool workbook_store(Workbook *book, Cells *cells, int32_t row, int32_t column,
   page = page ? own_page(book, &page->items[row >> 8 & 255], 0) : NULL;
   Row *line = page ? own_row(book, &page->items[row & 255], cell && !old) : NULL;
   if (!line) {
-    workbook_drop_cell(cell);
+    workbook_drop_cell(book, cell);
     return false;
   }
   int32_t at = slot_from(line, column);
   if (old) {
     workbook_forget(book, old);
-    workbook_drop_cell(old);
+    workbook_drop_cell(book, old);
     line->slots[at].cell = cell;
     if (cell) {
       return true;
@@ -371,7 +382,7 @@ bool workbook_store(Workbook *book, Cells *cells, int32_t row, int32_t column,
     memmove(&line->slots[at], &line->slots[at + 1],
             (size_t)(line->count - at) * sizeof(Slot));
     if (!line->count) {
-      drop_row(line);
+      drop_row(book, line);
       page->items[row & 255] = NULL;
     }
     if (row + 1 == cells->rows || column + 1 == cells->columns) {
