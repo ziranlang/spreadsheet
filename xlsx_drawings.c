@@ -188,12 +188,57 @@ static void read_line(Input *in, Shape *shape) {
   }
 }
 
-static void read_shape(Input *in, Shape *shape) {
+/* ECMA-376 part 1 §20.1.7, CT_GroupTransform2D and CT_Transform2D.
+ * Child coordinates stay in EMUs until mapped into sheet points. */
+typedef struct {
+  double x, y, w, h, child_x, child_y, child_w, child_h;
+  bool offset, extent, origin, flip_x, flip_y, unsupported, linked;
+} Transform;
+
+static void read_transform(Input *in, Transform *t) {
+  XmlReader *xml = in->xml;
+  int depth = xml->depth;
+  t->flip_x = xml_true(attribute(xml, "flipH"), false);
+  t->flip_y = xml_true(attribute(xml, "flipV"), false);
+  int64_t rotation = xml_integer(attribute(xml, "rot"), 0) % 21600000;
+  if (rotation == 10800000 || rotation == -10800000) {
+    t->flip_x = !t->flip_x;
+    t->flip_y = !t->flip_y;
+  } else if (rotation) {
+    t->unsupported = true;
+  }
+  while (xml_child(xml, depth)) {
+    bool size = in_drawing(in, "ext") || in_drawing(in, "chExt");
+    int64_t a = xml_integer(attribute(xml, size ? "cx" : "x"), INT64_MIN);
+    int64_t b = xml_integer(attribute(xml, size ? "cy" : "y"), INT64_MIN);
+    if (a == INT64_MIN || b == INT64_MIN) {
+      t->unsupported = true;
+    } else if (in_drawing(in, "off")) {
+      t->offset = true;
+      t->x = a;
+      t->y = b;
+    } else if (in_drawing(in, "ext")) {
+      t->extent = a >= 0 && b >= 0;
+      t->w = a;
+      t->h = b;
+    } else if (in_drawing(in, "chOff")) {
+      t->origin = true;
+      t->child_x = a;
+      t->child_y = b;
+    } else if (in_drawing(in, "chExt")) {
+      t->child_w = a;
+      t->child_h = b;
+    }
+  }
+}
+
+static void read_shape(Input *in, Shape *shape, Transform *t) {
   int depth = in->xml->depth;
   while (xml_child(in->xml, depth)) {
     if (in_drawing(in, "xfrm")) {
-      shape->flip_across = xml_true(attribute(in->xml, "flipH"), false);
-      shape->flip_down = xml_true(attribute(in->xml, "flipV"), false);
+      read_transform(in, t);
+      shape->flip_across = t->flip_x;
+      shape->flip_down = t->flip_y;
     } else if (in_drawing(in, "prstGeom")) {
       shape->form = keep(in->book, attribute(in->xml, "prst"));
     } else if (in_drawing(in, "solidFill")) {
@@ -207,22 +252,30 @@ static void read_shape(Input *in, Shape *shape) {
 }
 
 /* The object of an anchor with everything in it. */
-static void read_content(Input *in, Shape *shape) {
+static void read_content(Input *in, Shape *shape, Transform *t) {
   int depth = in->xml->depth;
   while (xml_child(in->xml, depth)) {
     if (in_place(in, "cNvPr")) {
       shape->name = keep(in->book, attribute(in->xml, "name"));
     } else if (in_place(in, "spPr")) {
-      read_shape(in, shape);
+      read_shape(in, shape, t);
+    } else if (in_place(in, "xfrm")) {
+      read_transform(in, t);
     } else if (in_place(in, "txBody")) {
       read_paragraphs(in->xml, &shape->text);
     } else if (in_drawing(in, "blip")) {
-      if (xml_get(in->xml, OFFICE_RELATIONS, "link")) {
+      /* §20.1.8.13 blip. Resolve only package image relationships.
+       * An embedded image can coexist with a live external link. */
+      const char *link = xml_get(in->xml, OFFICE_RELATIONS, "link");
+      const char *embed = xml_get(in->xml, OFFICE_RELATIONS, "embed");
+      t->linked = link != NULL;
+      const Relation *relation = xlsx_relation(&in->relations, embed ? embed : link);
+      if (relation && !relation->external && !strcmp(relation->type, "image")) {
+        shape->picture = relation->target;
+      }
+      if (link && (embed || !shape->picture)) {
         in->book->xlsx_omissions |= OMIT_LINKED_IMAGE;
       }
-      const char *id = xml_get(in->xml, OFFICE_RELATIONS, "embed");
-      const Relation *relation = xlsx_relation(&in->relations, id);
-      shape->picture = relation && !relation->external ? relation->target : NULL;
     } else if (in_drawing(in, "srcRect")) {
       static const char *const sides[4] = {"t", "b", "l", "r"};
       for (int at = 0; at < 4; at++) {
@@ -236,16 +289,128 @@ static void read_content(Input *in, Shape *shape) {
                in_place(in, "nvCxnSpPr") || in_place(in, "nvGraphicFramePr") ||
                in_place(in, "blipFill") || in_drawing(in, "graphic") ||
                in_drawing(in, "graphicData")) {
-      read_content(in, shape);
+      read_content(in, shape, t);
     }
+  }
+}
+
+/* A signed scale composes each group's reflection around its own center
+ * with that of its parent. The outer rectangle comes from the sheet anchor. */
+typedef struct {
+  double x, y, sx, sy;
+} Mapping;
+
+static Mapping rectangle(const Mapping *parent, const Transform *t) {
+  Mapping box = {parent->x + t->x * parent->sx, parent->y + t->y * parent->sy,
+                 t->w * parent->sx, t->h * parent->sy};
+  if (t->flip_x) {
+    box.x += box.sx;
+    box.sx = -box.sx;
+  }
+  if (t->flip_y) {
+    box.y += box.sy;
+    box.sy = -box.sy;
+  }
+  return box;
+}
+
+static bool is_object(Input *in) {
+  return in_place(in, "pic") || in_place(in, "sp") || in_place(in, "cxnSp") ||
+         in_place(in, "graphicFrame");
+}
+
+static void read_object(Input *in, const Anchor *anchor, const Mapping *parent) {
+  Shape shape = {0};
+  Transform t = {0};
+  Anchor child = {0};
+  bool picture = in_place(in, "pic");
+  read_content(in, &shape, &t);
+  int before = in->objects->count;
+  if (parent) {
+    Mapping box = rectangle(parent, &t);
+    child.size = true;
+    child.left = box.x + fmin(0, box.sx);
+    child.top = box.y + fmin(0, box.sy);
+    child.width = fabs(box.sx);
+    child.height = fabs(box.sy);
+    shape.flip_across = signbit(box.sx);
+    shape.flip_down = signbit(box.sy);
+    anchor = &child;
+    if (!t.offset || !t.extent || t.unsupported ||
+        !isfinite(child.left + child.top + child.width + child.height) ||
+        (picture && (shape.flip_across || shape.flip_down))) {
+      anchor = NULL;
+    }
+  }
+  if (anchor && (!picture || shape.picture)) {
+    shape_add(in->package, in->sheet, in->objects, in->pictures, &shape, anchor);
+  }
+  if (before == in->objects->count) {
+    if (parent) {
+      in->book->xlsx_omissions |= OMIT_GROUP;
+    }
+    if (t.linked) {
+      in->book->xlsx_omissions |= OMIT_LINKED_IMAGE;
+    }
+  }
+  xml_free(&shape.text);
+}
+
+static void read_group(Input *in, const Mapping *parent, const Anchor *anchor) {
+  int depth = in->xml->depth;
+  int before = in->objects->count;
+  Mapping map = {0};
+  bool valid = false;
+  while (xml_child(in->xml, depth)) {
+    if (in_place(in, "grpSpPr")) {
+      Transform t = {0};
+      while (xml_child(in->xml, depth + 1)) {
+        if (in_drawing(in, "xfrm")) {
+          read_transform(in, &t);
+        }
+      }
+      if (anchor) {
+        t.x = anchor->left;
+        t.y = anchor->top;
+        if (anchor->from) {
+          t.x += workbook_distance(in->book, in->sheet, false, 0, anchor->column);
+          t.y += workbook_distance(in->book, in->sheet, true, 0, anchor->row);
+        }
+        t.w = anchor->to ? workbook_distance(in->book, in->sheet, false, 0,
+                                             anchor->last_column) +
+                               anchor->right - t.x
+                         : anchor->width;
+        t.h = anchor->to
+                  ? workbook_distance(in->book, in->sheet, true, 0, anchor->last_row) +
+                        anchor->bottom - t.y
+                  : anchor->height;
+        t.offset = t.extent = anchor->size || (anchor->from && anchor->to);
+      }
+      valid = t.offset && t.extent && t.origin && !t.unsupported && t.child_w > 0 &&
+              t.child_h > 0 && t.w > 0 && t.h > 0;
+      if (valid) {
+        map = rectangle(parent, &t);
+        map.sx /= t.child_w;
+        map.sy /= t.child_h;
+        map.x -= t.child_x * map.sx;
+        map.y -= t.child_y * map.sy;
+      }
+    } else if (valid && in_place(in, "grpSp")) {
+      read_group(in, &map, NULL);
+    } else if (valid && is_object(in)) {
+      read_object(in, NULL, &map);
+    } else if (!in_place(in, "nvGrpSpPr")) {
+      in->book->xlsx_omissions |= OMIT_GROUP;
+    }
+  }
+  if (before == in->objects->count) {
+    in->book->xlsx_omissions |= OMIT_GROUP;
   }
 }
 
 static void read_anchor(Input *in) {
   Anchor anchor;
-  Shape shape;
   memset(&anchor, 0, sizeof anchor);
-  memset(&shape, 0, sizeof shape);
   int depth = in->xml->depth;
   while (xml_child(in->xml, depth)) {
     if (in_place(in, "from")) {
@@ -264,13 +429,10 @@ static void read_anchor(Input *in) {
       anchor.height =
           (double)xml_integer(attribute(in->xml, "cy"), 0) / UNITS_PER_POINT;
     } else if (in_place(in, "grpSp")) {
-      in->book->xlsx_omissions |= OMIT_GROUP;
-    } else if (in_place(in, "pic") || in_place(in, "sp") || in_place(in, "cxnSp") ||
-               in_place(in, "graphicFrame")) {
-      read_content(in, &shape);
-      shape_add(in->package, in->sheet, in->objects, in->pictures, &shape, &anchor);
-      xml_free(&shape.text);
-      memset(&shape, 0, sizeof shape);
+      Mapping sheet = {0, 0, 1, 1};
+      read_group(in, &sheet, &anchor);
+    } else if (is_object(in)) {
+      read_object(in, &anchor, NULL);
     }
   }
 }
