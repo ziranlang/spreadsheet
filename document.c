@@ -51,6 +51,8 @@ void workbook_free(Workbook *book) {
   for (int32_t at = 0; at < book->sheet_count; at++) {
     workbook_drop_sheet(book, book->sheets[at]);
   }
+  workbook_step_free(book, book->xlsx_baseline);
+  free(book->xlsx_bytes);
   free(book->sheets);
   drop_names(book->names);
   workbook_free_links(&book->links);
@@ -1866,15 +1868,6 @@ bool workbook_set_objects(Workbook *book, int32_t at, const WorkbookObject *item
 }
 
 /* ---------------------------------------------------------------------------- undo */
-
-struct WorkbookStep {
-  const Workbook *book;
-  int32_t count, cells;
-  uint32_t omissions;
-  Sheet **sheets;
-  Names *names;
-  bool from_1904;
-};
 
 WorkbookStep *workbook_snapshot(Workbook *book) {
   WorkbookStep *step = workbook_obtain(book, sizeof *step);

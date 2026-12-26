@@ -1184,6 +1184,7 @@ static bool read_worksheet(SheetInput *of) {
 
 static bool read_sheet(Input *in, const char *part, int32_t index) {
   Sheet *sheet = in->book->sheets[index];
+  sheet->xlsx_part = workbook_text(in->book, part, strlen(part));
   SheetInput of;
   Drawings objects = {NULL, 0, 0, NULL, 0, 0};
   memset(&of, 0, sizeof of);

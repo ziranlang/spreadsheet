@@ -14,6 +14,50 @@ static void refused(Workbook *book) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 4) {
+    FILE *input = fopen(argv[1], "rb");
+    unsigned char *source = malloc(65536);
+    assert(input && source);
+    size_t n = fread(source, 1, 65536, input), size;
+    assert(feof(input) && !fclose(input));
+    Workbook *external = workbook_open(NULL, source, n, NULL);
+    assert(external);
+    unsigned char *same = workbook_save(external, WORKBOOK_XLSX, &size);
+    assert(same && size == n && !memcmp(same, source, n));
+    free(same);
+    free(source);
+    set(external, 0, 0, 0, "42");
+    set(external, 0, 0, 1, "new & <text>");
+    set(external, 1, 0, 0, "FALSE");
+    if (!strcmp(argv[3], "refuse")) {
+      refused(external);
+    } else {
+      unsigned char *bytes = workbook_save(external, WORKBOOK_XLSX, &size);
+      assert(bytes && size);
+      FILE *out = fopen(argv[2], "wb");
+      assert(out && fwrite(bytes, 1, size, out) == size && !fclose(out));
+      Workbook *again = workbook_open(NULL, bytes, size, NULL);
+      assert(again && workbook_value(again, 0, 0, 2).as.number == 84);
+      workbook_free(again);
+      free(bytes);
+      WorkbookStep *edited = workbook_snapshot(external);
+      set(external, 0, 9, 9, "1");
+      refused(external);
+      assert(workbook_restore(external, edited));
+      set(external, 0, 0, 0, "");
+      refused(external);
+      assert(workbook_restore(external, edited));
+      set(external, 0, 0, 2, "=3");
+      refused(external);
+      assert(workbook_restore(external, edited));
+      WorkbookArea cell = {0, 0, 0, 0};
+      assert(workbook_format(external, 0, &cell, 500));
+      refused(external);
+      workbook_step_free(external, edited);
+    }
+    workbook_free(external);
+    return 0;
+  }
   assert(argc == 2);
   Workbook *book = workbook_create(NULL);
   assert(workbook_rename_sheet(book, 0, "A & B"));

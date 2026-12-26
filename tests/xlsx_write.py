@@ -23,3 +23,49 @@ with tempfile.TemporaryDirectory() as folder:
     assert book.worksheets[1].sheet_state == 'hidden'
     assert book.worksheets[1]['B2'].value == "='A & B'!B1*2"
     print('XLSX write, reopen, edit, refusal and independent read passed')
+
+    source = pathlib.Path(folder) / 'foreign.xlsx'
+    external = openpyxl.Workbook()
+    first = external.active
+    first.append([7, 'old', '=A1*2'])
+    first['A1'].font = openpyxl.styles.Font(bold=True)
+    first['B1'].comment = openpyxl.comments.Comment('keep me', 'Tester')
+    external.create_sheet('Other')['A1'] = True
+    external.save(source)
+    with zipfile.ZipFile(source, 'a') as archive:
+        archive.writestr('customXml/item1.xml', b'<custom>opaque</custom>')
+        archive.writestr('xl/media/blob.bin', bytes(range(256)))
+    subprocess.run([exe, source, path, 'edit'], check=True)
+    with zipfile.ZipFile(source) as original, zipfile.ZipFile(path) as saved:
+        assert saved.testzip() is None and original.namelist() == saved.namelist()
+        for name in original.namelist():
+            expected = original.read(name)
+            if name == 'xl/worksheets/sheet1.xml':
+                expected = expected.replace(b'<v>7</v>', b'<v>42</v>').replace(
+                    b'<t>old</t>', b'<t>new &amp; &lt;text&gt;</t>')
+            if name == 'xl/worksheets/sheet2.xml':
+                expected = expected.replace(b'<v>1</v>', b'<v>0</v>')
+            assert saved.read(name) == expected, name
+    check = openpyxl.load_workbook(path)
+    assert check.active['A1'].font.bold and check.active['A1'].value == 42
+    assert check.active['B1'].comment.text == 'keep me'
+    assert check.active['B1'].value == 'new & <text>'
+    assert check['Other']['A1'].value is False
+    for case in ('signed', 'cache', 'comment', 'ambiguous'):
+        unsafe = pathlib.Path(folder) / (case + '.xlsx')
+        with zipfile.ZipFile(source) as src, zipfile.ZipFile(unsafe, 'w') as dst:
+            for name in src.namelist():
+                payload = src.read(name)
+                if case == 'cache' and name == 'xl/worksheets/sheet1.xml':
+                    assert b'</f><v></v>' in payload
+                    payload = payload.replace(b'</f><v></v>', b'</f><v>14</v>')
+                info = zipfile.ZipInfo(name)
+                if case == 'comment':
+                    info.comment = b'keep'
+                dst.writestr(info, payload)
+            if case == 'signed':
+                dst.writestr('_xmlsignatures/sig1.xml', '<Signature/>')
+            if case == 'ambiguous':
+                dst.writestr('xl/media/BLOB.bin', b'other')
+        subprocess.run([exe, unsafe, path, 'refuse'], check=True)
+    print('External XLSX scalar edits, byte-preserved parts and refusals passed')

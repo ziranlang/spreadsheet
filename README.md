@@ -12,11 +12,13 @@ undo and files. Formulas come from `ziran/formula`, which follows OpenFormula.
   encode the document. Leave the destination untouched in that case.
 - XLSX supports plain sheets, visibility, merges, numbers, text, booleans,
   errors and ordinary A1 formulas. Readers recalculate formulas on open.
-  Styles, arrays, names, drawings, pivot tables and other unrepresented
-  content prevent export. For an imported XLSX the complete original ZIP
-  must also match the writer’s reconstruction byte for byte before edits.
-  This deliberately rejects foreign layouts and repacked files, even if
-  their visible cells look identical. Run `python3 tests/xlsx_write.py`
+  New exports refuse unrepresented features. External XLSX files can retain
+  styles, comments and opaque parts when replacing existing numbers, booleans
+  or simple inline text with values of the same type. Unedited files keep
+  their original bytes. Edited files are repacked with unchanged part contents
+  outside the edited values. Structural edits, import omissions, signatures,
+  cached formula results and unsupported ZIP metadata prevent replacement.
+  Run `python3 tests/xlsx_write.py`
   with openpyxl to check the output independently.
 
 ```ts

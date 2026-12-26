@@ -1,4 +1,5 @@
-#include "files.h"
+#include "xlsx.h"
+#include "../zip/archive.h"
 #include "../zip/build.h"
 
 #include <stdio.h>
@@ -145,7 +146,12 @@ static void part(ZiranZipBuild *zip, const char *name, XmlText *xml) {
   xml_free(xml);
 }
 
+static unsigned char *edit_package(Workbook *book, size_t *length);
+
 unsigned char *workbook_write_xlsx(Workbook *book, size_t *length) {
+  if (book->xlsx_baseline) {
+    return edit_package(book, length);
+  }
   if (book->xlsx_blocked || book->xlsx_omissions || book->names || book->before ||
       book->after || book->sheet_count < 1 || book->sheet_count > 65531) {
     return NULL;
@@ -219,7 +225,7 @@ unsigned char *workbook_write_xlsx(Workbook *book, size_t *length) {
 }
 
 /* Unknown relationships, extension elements and even ZIP comments may have no
- * representation in the model. Only enable rewriting when the complete input
+ * representation in the model. Only enable regeneration when the complete input
  * can be reproduced byte for byte. The first stored part is a cheap exclusion
  * for foreign files, never proof of safety. */
 bool xlsx_reproducible(Workbook *book, const unsigned char *bytes, size_t length) {
@@ -233,4 +239,253 @@ bool xlsx_reproducible(Workbook *book, const unsigned char *bytes, size_t length
   bool same = encoded && size == length && !memcmp(encoded, bytes, size);
   free(encoded);
   return same;
+}
+
+/* ECMA-376 part 1, 18.3.1.4 (c), 18.3.1.96 (v) and 18.4 (strings).
+ * Replace only the text of a single scalar leaf. Keep the enclosing tags,
+ * style, namespaces and every other byte of the worksheet intact. */
+static bool replace_value(XmlReader *xml, XmlText *out, size_t *copied, const Cell *old,
+                          const Cell *cell) {
+  if (!cell || !old || cell->formula || old->formula || cell->part || old->part ||
+      cell->marks || old->marks || cell->value.kind != old->value.kind) {
+    return false;
+  }
+  const Value *v = &cell->value;
+  const char *type = xml_get(xml, XML_NONE, "t");
+  if (xml->attribute_count != 1 + !!type + !!xml_get(xml, XML_NONE, "s")) {
+    return false;
+  }
+  bool text = v->kind == FORMULA_TEXT;
+  if (text) {
+    if (!type || strcmp(type, "inlineStr") || !xml_child(xml, 4) ||
+        !xml_is(xml, MAIN, "is") || !xml_child(xml, 5) || !xml_is(xml, MAIN, "t")) {
+      return false;
+    }
+  } else {
+    if (v->kind == FORMULA_NUMBER
+            ? (!isfinite(v->as.number) || (type && strcmp(type, "n")))
+            : (v->kind != FORMULA_LOGICAL || !type || strcmp(type, "b"))) {
+      return false;
+    }
+    if (!xml_child(xml, 4) || !xml_is(xml, MAIN, "v")) {
+      return false;
+    }
+  }
+  size_t start = xml->at;
+  if (xml_next(xml) != XML_TEXT || xml->bytes[start] == '<') {
+    return false;
+  }
+  size_t end = xml->at;
+  if (xml_next(xml) != XML_CLOSE || (text && xml_child(xml, 5)) || xml_child(xml, 4) ||
+      xml->problem) {
+    return false;
+  }
+  xml_put_bytes(out, (const char *)xml->bytes + *copied, start - *copied);
+  if (text) {
+    inline_text(out, v->as.text, v->length);
+  } else if (v->kind == FORMULA_LOGICAL) {
+    xml_put(out, v->as.logical ? "1" : "0");
+  } else {
+    char number[FORMULA_NUMBER_TEXT];
+    formula_number_text(v->as.number, number);
+    xml_put(out, number);
+  }
+  *copied = end;
+  return !out->failed;
+}
+
+static void count_edit(void *state, int32_t row, int32_t column) {
+  (void)row;
+  (void)column;
+  (*(size_t *)state)++;
+}
+
+/* Count model differences independently so a missing, repeated or ambiguous
+ * cell cannot cause a successful partial save. Refuse cached formula results
+ * which could become stale on any sheet, including unedited ones. */
+static bool edit_sheet(XmlReader *xml, XmlText *out, const Sheet *old,
+                       const Sheet *sheet) {
+  size_t remaining = 0, copied = 0;
+  workbook_differences(&old->cells, &sheet->cells, count_edit, &remaining);
+  if (!xml_child(xml, 0) || !xml_is(xml, MAIN, "worksheet")) {
+    return false;
+  }
+  bool data = false;
+  int row = -1, col = -1;
+  while (xml_child(xml, 1)) {
+    if (!xml_is(xml, MAIN, "sheetData")) {
+      continue;
+    }
+    if (data) {
+      return false;
+    }
+    data = true;
+    while (xml_child(xml, 2)) {
+      if (!xml_is(xml, MAIN, "row")) {
+        return false;
+      }
+      while (xml_child(xml, 3)) {
+        WorkbookArea a;
+        if (!xml_is(xml, MAIN, "c") || !read_area(xml_get(xml, XML_NONE, "r"), &a) ||
+            a.top != a.bottom || a.left != a.right || a.top < row ||
+            (a.top == row && a.left <= col)) {
+          return false;
+        }
+        row = a.top;
+        col = a.left;
+        Cell *before = workbook_find(&old->cells, row, col),
+             *now = workbook_find(&sheet->cells, row, col);
+        if (before != now) {
+          if (!remaining || !replace_value(xml, out, &copied, before, now)) {
+            return false;
+          }
+          remaining--;
+        } else {
+          bool formula = false, value = false;
+          while (xml_child(xml, 4)) {
+            if (xml_is(xml, MAIN, "f")) {
+              formula = true;
+            }
+            if (xml_is(xml, MAIN, "v")) {
+              size_t n = 0;
+              xml_content(xml, &n);
+              if (n) {
+                value = true;
+              }
+            }
+          }
+          if (formula && value) {
+            return false;
+          }
+        }
+      }
+    }
+  }
+  if (!data || remaining || xml->problem) {
+    return false;
+  }
+  xml_put_bytes(out, (const char *)xml->bytes + copied, xml->length - copied);
+  return !out->failed;
+}
+
+static bool same_layout(const Sheet *a, const Sheet *b) {
+  return a->id == b->id && a->name == b->name && a->visible == b->visible &&
+         a->secret == b->secret && a->tab_color == b->tab_color &&
+         a->tab_text == b->tab_text && a->row_size == b->row_size &&
+         a->column_size == b->column_size && a->zoom == b->zoom &&
+         a->attributes == b->attributes && a->before == b->before &&
+         a->after == b->after && a->looks == b->looks && a->rows == b->rows &&
+         a->columns == b->columns && a->merges == b->merges &&
+         a->objects == b->objects && a->visuals == b->visuals &&
+         a->pivots == b->pivots && a->tables == b->tables;
+}
+
+/* OPC part 2. Follow the importer's actual relationship targets, never
+ * guessed sheet numbers. Verify every payload's CRC before repackaging. */
+static unsigned char *edit_package(Workbook *book, size_t *length) {
+  WorkbookStep *base = book->xlsx_baseline;
+  if (book->xlsx_omissions || base->count != book->sheet_count ||
+      base->names != book->names || base->from_1904 != book->from_1904) {
+    return NULL;
+  }
+  size_t changes = 0;
+  for (int i = 0; i < base->count; i++) {
+    Sheet *sheet = book->sheets[i];
+    if (!sheet->xlsx_part || !same_layout(base->sheets[i], sheet)) {
+      return NULL;
+    }
+    workbook_differences(&base->sheets[i]->cells, &sheet->cells, count_edit, &changes);
+  }
+  if (!changes) {
+    unsigned char *bytes = malloc(book->xlsx_length);
+    if (bytes) {
+      memcpy(bytes, book->xlsx_bytes, book->xlsx_length);
+      *length = book->xlsx_length;
+    }
+    return bytes;
+  }
+  ZiranZipArchive src = {0};
+  ZiranZipBuild dst = {0};
+  XmlReader *xml = malloc(sizeof *xml);
+  if (!xml || !ziran_zip_parse(&src, book->xlsx_bytes, book->xlsx_length)) {
+    dst.failed = 1;
+  }
+  /* ZIP APPNOTE 4.3.7, 4.3.12 and 4.3.16. The parser already checked
+   * offsets, descriptors and non-overlap. Refuse extra fields, comments
+   * and unaccounted bytes that the ZIP builder would discard. */
+  size_t accounted = 22;
+  int sheets = 0;
+  for (size_t j = 0; !dst.failed && j < src.count; j++) {
+    const ZiranZipEntry *entry = &src.entries[j];
+    const char *name = entry->name;
+    size_t n = strlen(name);
+    accounted += entry->local_end - entry->local_offset + 46 + n;
+    if (entry->directory || entry->data_offset != entry->local_offset + 30 + n ||
+        (n >= 15 && !formula_compare_text(name, 15, "_xmlsignatures/", 15))) {
+      dst.failed = 1;
+      break;
+    }
+    for (size_t k = 0; k < j; k++) {
+      const char *other = src.entries[k].name;
+      if (!formula_compare_text(name, n, other, strlen(other))) {
+        dst.failed = 1;
+      }
+    }
+    if (dst.failed) {
+      break;
+    }
+    unsigned char *bytes = ziran_zip_read(&src, j);
+    if (!bytes) {
+      dst.failed = 1;
+      break;
+    }
+    int index = -1;
+    for (int i = 0; i < base->count; i++) {
+      const char *path = book->sheets[i]->xlsx_part;
+      if (!strcmp(name, path + (*path == '/'))) {
+        if (index >= 0) {
+          dst.failed = 1;
+        }
+        index = i;
+      }
+    }
+    if (index >= 0) {
+      sheets++;
+      XmlText body = {0};
+      xml_start(xml, bytes, entry->size, xlsx_spaces);
+      if (xml->bytes != bytes ||
+          !edit_sheet(xml, &body, base->sheets[index], book->sheets[index])) {
+        dst.failed = 1;
+      }
+      xml_finish(xml);
+      part(&dst, name, &body);
+    } else {
+      if (!formula_compare_text(name, n, "_rels/.rels", 11)) {
+        xml_start(xml, bytes, entry->size, xlsx_spaces);
+        if (!xml_child(xml, 0)) {
+          dst.failed = 1;
+        }
+        while (xml_child(xml, 1)) {
+          const char *type = xml_get(xml, XML_NONE, "Type");
+          if (!type || strstr(type, "digital-signature")) {
+            dst.failed = 1;
+          }
+        }
+        if (xml->problem) {
+          dst.failed = 1;
+        }
+        xml_finish(xml);
+      }
+      if (!dst.failed) {
+        ziran_zip_add(&dst, name, bytes, entry->size, 6);
+      }
+    }
+    free(bytes);
+  }
+  if (sheets != base->count || accounted != book->xlsx_length) {
+    dst.failed = 1;
+  }
+  free(xml);
+  ziran_zip_clear(&src);
+  return ziran_zip_build(&dst, length);
 }

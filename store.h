@@ -184,6 +184,7 @@ typedef struct {
   const struct Pivot *pivots;
   bool incomplete_pivots;
   struct XlsxTable *tables;
+  const char *xlsx_part;
 } Sheet;
 
 typedef struct {
@@ -278,6 +279,15 @@ struct KeptLook {
 
 enum { LOOK_LISTS = 1024 };
 
+struct WorkbookStep {
+  const Workbook *book;
+  int32_t count, cells;
+  uint32_t omissions;
+  Sheet **sheets;
+  Names *names;
+  bool from_1904;
+};
+
 struct Workbook {
   WorkbookHost host;
   FormulaHost cells;
@@ -286,6 +296,9 @@ struct Workbook {
   uint32_t edits;
   uint32_t xlsx_omissions;
   bool xlsx_source, xlsx_blocked;
+  WorkbookStep *xlsx_baseline;
+  unsigned char *xlsx_bytes;
+  size_t xlsx_length;
   bool from_1904;
   bool iterate;
   int32_t iterations;

@@ -405,7 +405,21 @@ Workbook *workbook_open(const WorkbookHost *host, const unsigned char *bytes,
       book = NULL;
     } else {
       workbook_start(book);
-      if (book->xlsx_source) book->xlsx_blocked = !xlsx_reproducible(book, bytes, length);
+      if (book->xlsx_source && !xlsx_reproducible(book, bytes, length)) {
+        /* The caller can release the input immediately. Retain a private source
+         * and share the original sheet state through normal copy-on-write. */
+        book->xlsx_blocked = true;
+        if (!book->xlsx_omissions && length <= ZIRAN_ZIP_BYTE_LIMIT && length >= 22 &&
+            !memcmp(bytes + length - 22, "PK\005\006", 4) && !bytes[length - 2] &&
+            !bytes[length - 1]) {
+          book->xlsx_bytes = malloc(length);
+          if (book->xlsx_bytes) {
+            memcpy(book->xlsx_bytes, bytes, length);
+            book->xlsx_length = length;
+            book->xlsx_baseline = workbook_snapshot(book);
+          }
+        }
+      }
     }
   }
   if (problem) {
