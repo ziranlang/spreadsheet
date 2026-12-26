@@ -25,6 +25,22 @@ static const char *value_of(const Input *in) {
   return xml_get(in->xml, XML_NONE, "val");
 }
 
+/* Strict chart percentages include the percent sign. Transitional files may
+ * instead store the same number of percentage points as a bare integer. */
+static double percentage(const Input *in, double otherwise) {
+  const char *value = value_of(in);
+  size_t length = value ? strlen(value) : 0;
+  if (length && value[length - 1] == '%') {
+    length--;
+  }
+  FormulaTyped typed;
+  FormulaCalendar calendar = {1900, false};
+  return length && formula_read_number(value, length, calendar, &typed) &&
+                 !typed.format[0]
+             ? typed.value
+             : otherwise;
+}
+
 static bool flag_of(const Input *in) {
   return xml_true(value_of(in), true);
 }
@@ -331,13 +347,13 @@ static void read_plot(Input *in, WorkbookChartKind kind) {
     } else if (named(in, "ser")) {
       read_series(in, plot, &group);
     } else if (named(in, "gapWidth")) {
-      plot->gap = xml_number(value_of(in), 150);
+      plot->gap = percentage(in, 150);
     } else if (named(in, "overlap")) {
-      plot->overlap = xml_number(value_of(in), 0);
+      plot->overlap = percentage(in, 0);
     } else if (named(in, "firstSliceAng")) {
       plot->angle = xml_number(value_of(in), 0);
     } else if (named(in, "holeSize")) {
-      plot->hole = xml_number(value_of(in), 50) / 100;
+      plot->hole = percentage(in, 50) / 100;
     } else if (named(in, "axId") && id < 2) {
       ids[id++] = xml_integer(value_of(in), -1);
     }
