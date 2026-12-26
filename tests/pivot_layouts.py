@@ -1,0 +1,93 @@
+"""ECMA-376 part 1 §18.10, synthetic filtered report with two measures."""
+import subprocess
+import zipfile
+
+from omissions import OFFICE, SHEET, relations
+
+# The saved rows contain North Jan/Feb, North subtotal, South Feb, South
+# subtotal and the grand total. Columns B and C are sum and count of Sales.
+CASES = [
+    ('"Total",A3', '60'),
+    ('"Orders",A3', '3'),
+    ('"Sales",A3', '#REF!'),  # Both measures use the same source field.
+    ('"Total",A3,"Region","North"', '30'),
+    ('"Orders",A3,"Region","North"', '2'),
+    ('"Total",A3,"Region","North","Month","Feb"', '20'),
+    ('"Total",A3,"Channel","Online"', '60'),
+    ('"Total",A3,"Channel","Retail"', '#REF!'),
+    ('"Orders",A3,"Month","Feb","Region","South","Channel","Online"', '1'),
+    ('"Total",A3,"Region","South","Month","Jan"', '#REF!'),
+    ('"Total",A3,"Month","Jan"', '#REF!'),  # No visible total over regions.
+    ('"Total",A3,"Channel","Online","Channel","Online"', '#REF!'),
+]
+
+
+def cell(ref, value):
+    if isinstance(value, str):
+        return f'<c r="{ref}" t="inlineStr"><is><t>{value}</t></is></c>'
+    return f'<c r="{ref}"><v>{value}</v></c>'
+
+
+def write_report(path):
+    spaces = f'xmlns="{SHEET}" xmlns:r="{OFFICE}"'
+    grid = [('Channel', 'Online'), (), ('Region', 'Total', 'Orders'), ('First', 10, 1),
+            ('Second', 20, 1), ('North total', 30, 2), ('Second', 30, 1),
+            ('South total', 30, 1), ('Overall', 60, 3)]
+    source = [('Region', 'Date', 'Sales', 'Channel'), ('North', '2026-01-01', 10, 'Online'),
+              ('North', '2026-02-01', 20, 'Online'), ('South', '2026-02-01', 30, 'Online'),
+              ('South', '2026-01-01', 50, 'Retail')]
+    rows = []
+    for i, (args, _) in enumerate(CASES, 1):
+        values = ''.join(cell(f'{c}{i}', v) for columns, data in [('ABC', grid), ('FGHI', source)]
+                         if i <= len(data) for c, v in zip(columns, data[i - 1]))
+        rows.append(f'<row r="{i}">{values}<c r="P{i}"><f>GETPIVOTDATA({args})</f></c></row>')
+    with zipfile.ZipFile(path, 'w') as out:
+        out.writestr('_rels/.rels', relations(('officeDocument', 'xl/workbook.xml')))
+        out.writestr('xl/workbook.xml', f'<workbook {spaces}><sheets><sheet name="S" sheetId="1" '
+                     'r:id="r1"/></sheets><pivotCaches><pivotCache cacheId="1" r:id="r2"/>'
+                     '</pivotCaches></workbook>')
+        out.writestr('xl/_rels/workbook.xml.rels', relations(('worksheet', 's.xml'),
+                     ('pivotCacheDefinition', 'cache.xml')))
+        out.writestr('xl/s.xml', f'<worksheet {spaces}><sheetData>{"".join(rows)}</sheetData></worksheet>')
+        out.writestr('xl/_rels/s.xml.rels', relations(('pivotTable', 'p.xml')))
+        out.writestr('xl/_rels/p.xml.rels', relations(('pivotCacheDefinition', 'cache.xml')))
+        out.writestr('xl/cache.xml', f'''<pivotCacheDefinition {spaces} saveData="0">
+          <cacheSource type="worksheet"><worksheetSource ref="F1:I5" sheet="S"/></cacheSource>
+          <cacheFields count="4">
+            <cacheField name="Region"><sharedItems><s v="North"/><s v="South"/></sharedItems></cacheField>
+            <cacheField name="Date"><sharedItems><d v="2026-01-01T00:00:00"/>
+              <d v="2026-02-01T00:00:00"/></sharedItems><fieldGroup base="1">
+              <rangePr groupBy="months" startDate="2026-01-01T00:00:00" endDate="2026-02-28T00:00:00"/>
+              <groupItems><s v="Jan"/><s v="Feb"/></groupItems></fieldGroup></cacheField>
+            <cacheField name="Sales"/>
+            <cacheField name="Channel"><sharedItems><s v="Online"/><s v="Retail"/></sharedItems></cacheField>
+          </cacheFields></pivotCacheDefinition>''')
+        out.writestr('xl/p.xml', f'''<pivotTableDefinition {spaces} name="Report" cacheId="1" dataCaption="Values">
+          <location ref="A3:C9" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/>
+          <pivotFields count="4">
+            <pivotField axis="axisRow"><items><item x="0"/><item x="1"/></items></pivotField>
+            <pivotField name="Month" axis="axisRow"><items><item x="0"/><item x="1"/></items></pivotField>
+            <pivotField dataField="1"/>
+            <pivotField axis="axisPage"><items><item x="1"/><item x="0"/></items></pivotField>
+          </pivotFields>
+          <rowFields count="2"><field x="0"/><field x="1"/></rowFields>
+          <rowItems count="6"><i><x/><x/></i><i r="1"><x v="1"/></i><i t="sum"><x/></i>
+            <i><x v="1"/><x v="1"/></i><i t="sum"><x v="1"/></i><i t="grand"><x/></i></rowItems>
+          <colFields count="1"><field x="-2"/></colFields>
+          <colItems count="2"><i><x/></i><i i="1"><x v="1"/></i></colItems>
+          <pageFields count="1"><pageField fld="3" item="1"/></pageFields>
+          <dataFields count="2"><dataField name="Total" fld="2" subtotal="sum"/>
+            <dataField name="Orders" fld="2" subtotal="count"/></dataFields>
+        </pivotTableDefinition>''')
+
+
+def check_report(folder, steps):
+    path = folder / 'report.xlsx'
+    write_report(path)
+    checks = ''.join(f'P{i}\t{value}\n' for i, (_, value) in enumerate(CASES, 1))
+    script = path.with_suffix('.txt')
+    text = f'open {path.name}\n' + checks
+    for fmt in ('gnumeric', 'ods', 'gnumeric'):
+        text += f'save {fmt}\n' + checks + 'set B5\t26\nP6\t26\nundo\nP6\t20\n'
+    script.write_text(text)
+    subprocess.run([steps, script], check=True)

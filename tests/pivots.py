@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 import run
+from pivot_layouts import cell, check_report
 from omissions import OFFICE, SHEET, relations
 
 
@@ -27,12 +28,6 @@ CASES = [
     ('K1:N4,"Sum of Sales"', '#REF!'),
     ('"Sales",A1:I4', '1000'),
 ]
-
-
-def cell(ref, value):
-    if isinstance(value, str):
-        return f'<c r="{ref}" t="inlineStr"><is><t>{value}</t></is></c>'
-    return f'<c r="{ref}"><v>{value}</v></c>'
 
 
 def sheet_data():
@@ -206,6 +201,7 @@ Copy!P1	100
             for row, (args, expected) in enumerate(CASES):
                 assert results.get(row) == expected, (path.name, args, results.get(row), expected)
 
+        check_report(pathlib.Path(directory), steps)
         for problem in ('missing', 'short', 'external'):
             path = pathlib.Path(directory) / f'{problem}.xlsx'
             write_book(path, False, problem)

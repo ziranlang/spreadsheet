@@ -11,6 +11,8 @@ typedef struct {
 typedef struct {
   const char *name, *caption;
   List values, items;
+  bool page;
+  int selection;
 } Field;
 
 typedef struct {
@@ -84,6 +86,33 @@ static const char *label(Package *p, const char *name) {
   return s ? workbook_text(p->book, s, strlen(s)) : NULL;
 }
 
+static bool read_values(Package *p, List *values) {
+  XmlReader *xml = p->xml;
+  int depth = xml->depth;
+  while (xml_child(xml, depth)) {
+    Value *v = append(p->book, values, sizeof *v);
+    if (!v) {
+      return false;
+    }
+    const char *s = xml_get(xml, XML_NONE, "v");
+    if (!s) {
+      continue;
+    }
+    if (xml_is(xml, MAIN, "n")) {
+      v->kind = FORMULA_NUMBER;
+      v->as.number = xml_number(s, NAN);
+    } else if (xml_is(xml, MAIN, "b")) {
+      v->kind = FORMULA_LOGICAL;
+      v->as.logical = xml_true(s, false);
+    } else if (xml_is(xml, MAIN, "s") || xml_is(xml, MAIN, "d")) {
+      v->kind = FORMULA_TEXT;
+      v->length = strlen(s);
+      v->as.text = label(p, "v");
+    }
+  }
+  return !xml->problem;
+}
+
 static bool read_cache(Package *p, Pivot *table) {
   XmlReader *xml = p->xml;
   if (!xml_is(xml, MAIN, "pivotCacheDefinition")) {
@@ -121,29 +150,20 @@ static bool read_cache(Package *p, Pivot *table) {
       }
       field->name = label(p, "name");
       while (xml_child(xml, 3)) {
-        if (!xml_is(xml, MAIN, "sharedItems")) {
-          continue;
-        }
-        while (xml_child(xml, 4)) {
-          Value *v = append(p->book, &field->values, sizeof *v);
-          if (!v) {
-            return false;
+        if (xml_is(xml, MAIN, "fieldGroup")) {
+          /* ECMA-376 18.10, fieldGroup: pivot items address the grouped
+           * labels (e.g. months), not the dates of the underlying records. */
+          List groups = {0};
+          while (xml_child(xml, 4)) {
+            if (xml_is(xml, MAIN, "groupItems") && !read_values(p, &groups)) {
+              return false;
+            }
           }
-          const char *s = xml_get(xml, XML_NONE, "v");
-          if (!s) {
-            continue;
-          }
-          if (xml_is(xml, MAIN, "n")) {
-            v->kind = FORMULA_NUMBER;
-            v->as.number = xml_number(s, NAN);
-          } else if (xml_is(xml, MAIN, "b")) {
-            v->kind = FORMULA_LOGICAL;
-            v->as.logical = xml_true(s, false);
-          } else if (xml_is(xml, MAIN, "s") || xml_is(xml, MAIN, "d")) {
-            v->kind = FORMULA_TEXT;
-            v->length = strlen(s);
-            v->as.text = label(p, "v");
-          }
+          field->values = groups;
+          table->partial |= !groups.count;
+        } else if (xml_is(xml, MAIN, "sharedItems") &&
+                   !read_values(p, &field->values)) {
+          return false;
         }
       }
     }
@@ -255,6 +275,23 @@ static bool read_table(Package *p, Pivot *table) {
     } else if (xml_is(xml, MAIN, "pivotFields")) {
       if (!read_fields(p, table)) {
         return false;
+      }
+    } else if (xml_is(xml, MAIN, "pageFields")) {
+      while (xml_child(xml, 2)) {
+        if (!xml_is(xml, MAIN, "pageField")) {
+          continue;
+        }
+        int index = index_of(xml, "fld", -1);
+        if (index < 0 || index >= table->fields.count) {
+          return false;
+        }
+        Field *field = &AT(table->fields, Field, index);
+        field->page = true;
+        field->selection = index_of(xml, "item", -1);
+        if (xml_get(xml, XML_NONE, "item") &&
+            (field->selection < 0 || field->selection >= field->items.count)) {
+          table->partial = true;
+        }
       }
     } else if (xml_is(xml, MAIN, "dataFields")) {
       while (xml_child(xml, 2)) {
@@ -584,7 +621,25 @@ bool workbook_pivot(void *state, const FormulaArea *table, const Value *measure,
   if (wanted < 0) {
     return false;
   }
+  /* A report filter can identify a displayed result only when its single
+   * selection matches. An all-items total cannot answer an individual item. */
   int used = 0;
+  for (int i = 0; count && i < chosen->fields.count; i++) {
+    const Field *field = &AT(chosen->fields, Field, i);
+    if (!field->page) {
+      continue;
+    }
+    bool seen = false;
+    for (int k = 0; k < count; k++) {
+      if (field_name(field, pairs + 2 * k)) {
+        if (seen || !item_matches(field, field->selection, pairs + 2 * k + 1)) {
+          return false;
+        }
+        seen = true;
+        used++;
+      }
+    }
+  }
   int r = position(chosen, &chosen->rows, wanted, pairs, count, &used);
   int c = position(chosen, &chosen->columns, wanted, pairs, count, &used);
   const WorkbookArea *a = &chosen->area;

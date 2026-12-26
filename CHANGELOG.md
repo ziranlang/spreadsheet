@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Keep Excel pivot layouts, caches and GETPIVOTDATA lookups across Gnumeric and ODS saves.
+- Keep Excel pivots across Gnumeric and ODS saves, including grouped months and report filters.
 - Recalculate what-if tables, logarithmic fits, normality tests and time series after edits.
 - Report known Excel import omissions and recalculate additional scientific and matrix functions.
 - List unsupported functions in formulas and defined names for document editors.
