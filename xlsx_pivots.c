@@ -39,7 +39,7 @@ static const char *label(Package *p, const char *name) {
   return s ? workbook_text(p->book, s, strlen(s)) : NULL;
 }
 
-static bool read_values(Package *p, List *values) {
+static bool read_values(Package *p, Pivot *table, List *values) {
   XmlReader *xml = p->xml;
   int depth = xml->depth;
   while (xml_child(xml, depth)) {
@@ -49,11 +49,13 @@ static bool read_values(Package *p, List *values) {
     }
     const char *s = xml_get(xml, XML_NONE, "v");
     if (!s) {
+      table->partial |= !xml_is(xml, MAIN, "m");
       continue;
     }
     if (xml_is(xml, MAIN, "n")) {
       v->kind = FORMULA_NUMBER;
       v->as.number = xml_number(s, NAN);
+      table->partial |= !isfinite(v->as.number);
     } else if (xml_is(xml, MAIN, "b")) {
       v->kind = FORMULA_LOGICAL;
       v->as.logical = xml_true(s, false);
@@ -61,6 +63,10 @@ static bool read_values(Package *p, List *values) {
       v->kind = FORMULA_TEXT;
       v->length = strlen(s);
       v->as.text = label(p, "v");
+    } else {
+      /* An unsupported value must never compare equal to a blank source. */
+      table->partial = true;
+      v->kind = FORMULA_MISSING;
     }
   }
   return !xml->problem;
@@ -113,14 +119,14 @@ static bool read_cache(Package *p, Pivot *table) {
               field->months = same_text(xml_get(xml, XML_NONE, "groupBy"), "months") &&
                               index_of(xml, "groupInterval", 1) == 1;
             }
-            if (xml_is(xml, MAIN, "groupItems") && !read_values(p, &groups)) {
+            if (xml_is(xml, MAIN, "groupItems") && !read_values(p, table, &groups)) {
               return false;
             }
           }
           field->values = groups;
           table->partial |= !groups.count || !field->months;
         } else if (xml_is(xml, MAIN, "sharedItems") &&
-                   !read_values(p, &field->values)) {
+                   !read_values(p, table, &field->values)) {
           return false;
         }
       }
@@ -176,7 +182,7 @@ static bool add_index(Workbook *book, List *list, int value) {
   return true;
 }
 
-static bool read_axis(Package *p, Axis *axis, bool fields) {
+static bool read_axis(Package *p, Pivot *table, Axis *axis, bool fields) {
   XmlReader *xml = p->xml;
   while (xml_child(xml, 2)) {
     if (fields) {
@@ -197,6 +203,11 @@ static bool read_axis(Package *p, Axis *axis, bool fields) {
     entry->grand = type && !strcmp(type, "grand");
     entry->skip = type && !strcmp(type, "blank");
     entry->subtotal = type && strcmp(type, "data") && !entry->grand && !entry->skip;
+    /* Other explicit subtotal functions override the data field. Avoid
+     * treating them as ordinary group totals until those overrides are read. */
+    if (entry->subtotal && strcmp(type, "default") && strcmp(type, "sum")) {
+      table->partial = true;
+    }
     entry->measure = index_of(xml, "i", 0);
     int repeat = index_of(xml, "r", 0);
     if (repeat < 0 || (repeat && axis->entries.count < 2)) {
@@ -327,11 +338,11 @@ static bool read_table(Package *p, Pivot *table) {
         }
       }
     } else if (xml_is(xml, MAIN, "rowFields") || xml_is(xml, MAIN, "rowItems")) {
-      if (!read_axis(p, &table->rows, xml_is(xml, MAIN, "rowFields"))) {
+      if (!read_axis(p, table, &table->rows, xml_is(xml, MAIN, "rowFields"))) {
         return false;
       }
     } else if (xml_is(xml, MAIN, "colFields") || xml_is(xml, MAIN, "colItems")) {
-      if (!read_axis(p, &table->columns, xml_is(xml, MAIN, "colFields"))) {
+      if (!read_axis(p, table, &table->columns, xml_is(xml, MAIN, "colFields"))) {
         return false;
       }
     }
@@ -569,7 +580,9 @@ static bool item_matches(const Field *f, int index, const Value *v) {
     return false;
   }
   const Value *cached = &AT(f->values, Value, k);
-  return cached->kind == v->kind && !formula_compare(cached, v);
+  return cached->kind == v->kind &&
+         (cached->kind != FORMULA_NUMBER || isfinite(cached->as.number)) &&
+         !formula_compare(cached, v);
 }
 
 /* Omitted fields require a displayed total, never the first matching detail.

@@ -156,6 +156,21 @@ def check_damaged(tool, steps, saved):
                           'P6\t#REF!\nset D4\t130\nP1\t130\n')
         subprocess.run([steps, script], check=True)
 
+    # Unknown cache values and subtotal overrides must not be used for a
+    # refresh. A separate, complete pivot on the same sheet stays live.
+    for before, after in [(b'&lt;s v="South"', b'&lt;n v="bad"'),
+                          (b'&lt;i t="grand"', b'&lt;i t="avg"'),
+                          (b'subtotal="sum"', b'subtotal="sum" showDataAs="percent"')]:
+        changed = xml.replace(before, after, 1)
+        assert changed != xml
+        damaged = saved.with_name('partial.gnumeric')
+        damaged.write_bytes(gzip.compress(changed))
+        assert subprocess.check_output([tool, damaged, '--omissions']) == b'pivotTable\n'
+        script = damaged.with_suffix('.txt')
+        script.write_text(f'open {damaged.name}\nset X3\t999\nI4\t1000\nset T3\t35\nP1\t115\n'
+                          'save ods\nset X3\t700\nI4\t1000\nset T3\t39\nP1\t119\n')
+        subprocess.run([steps, script], check=True)
+
 
 def check_refresh(steps, path):
     script = path.with_suffix('.txt')
