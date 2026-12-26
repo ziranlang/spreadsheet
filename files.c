@@ -599,6 +599,11 @@ static const WorkbookLook *add_rule(Workbook *book, const void *state,
                                     const WorkbookLook *look) {
   RuleLayer *layer = *(RuleLayer *const *)state;
   RuleNode *node = look == &book->plain ? &layer->none : (RuleNode *)look;
+  /* A rule applies once to each cell in the union of its ranges (ECMA-376
+   * 18.3.1.18 sqref), including overlapping ranges. */
+  if (node != &layer->none && node->rule == layer->rule) {
+    return look;
+  }
   if (node->child && node->child_rule == layer->rule) {
     return (const WorkbookLook *)node->child;
   }
@@ -687,8 +692,17 @@ void loader_looks(Loader *loader, Sheet *sheet, const Paints *paints,
   layer.loader = loader;
   layer.sheet = sheet;
   layer.rules = rules;
-  for (; layer.rule < rules->count && !layer.failed; layer.rule++) {
-    const char *areas = rules->items[layer.rule].areas;
+  for (int32_t at = 0; at < rules->count && !layer.failed; at++) {
+    const Rule *current = &rules->items[at];
+    const Rule *previous = &rules->items[layer.rule];
+    /* Some producers split a single priority across thousands of nested
+     * ranges. Share its node only for consecutive, identical conditional
+     * formats. Formulas have already been rebased to the same origin. */
+    if (current->order != previous->order || current->order == INT64_MAX ||
+        strcmp(current->rules, previous->rules)) {
+      layer.rule = at;
+    }
+    const char *areas = current->areas;
     WorkbookArea area;
     while (!book->failed && !layer.failed && (areas = next_area(areas, &area))) {
       workbook_change_looks(book, &places, &area, add_rule, &state);
