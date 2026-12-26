@@ -1047,11 +1047,17 @@ static double random_number(void *state) {
   return book->host.random(book->host.state);
 }
 
+static FormulaValue last_value(void *state, const char *tag, uint32_t length) {
+  const Workbook *book = state;
+  return book->host.last_value(book->host.state, tag, length);
+}
+
 void workbook_connect_host(Workbook *book) {
   FormulaHost *host = &book->cells;
   host->state = book;
   host->cell = read_cell;
   host->pivot = workbook_pivot;
+  host->last_value = book->host.last_value ? last_value : NULL;
   host->each = each_cell;
   host->extent = extent;
   host->find_sheet = find_sheet;

@@ -29,6 +29,8 @@ typedef struct {
   double (*now)(void *state);
   double (*zone)(void *state, double serial);
   double (*random)(void *state);
+  /* Optional ATL_LAST source. Call workbook_refresh when its tags change. */
+  FormulaLastValue last_value;
 } WorkbookHost;
 
 /* Inclusive on all sides. */

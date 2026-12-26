@@ -891,7 +891,7 @@ static Workbook *open_text(const unsigned char *bytes, size_t length,
   free(text);
   zx_value lines =
       zxv_call2(zxv_import("ziran/csv/csv", "parse"), table, zxv_string(separator));
-  WorkbookHost host = {NULL, now, zone, random_number};
+  WorkbookHost host = {NULL, now, zone, random_number, NULL};
   Workbook *book = workbook_create(&host);
   const char *own = name;
   for (const char *at = name; *at; at++) {
@@ -940,7 +940,7 @@ static zx_value open_workbook(zx_value source, zx_value called) {
   const char *problem = "This table is too large";
   bool table = ends_with(name, ".csv") || ends_with(name, ".tsv") ||
                ends_with(name, ".tab") || ends_with(name, ".txt");
-  WorkbookHost host = {NULL, now, zone, random_number};
+  WorkbookHost host = {NULL, now, zone, random_number, NULL};
   Workbook *book = table ? open_text(bytes, length, name)
                          : workbook_open(&host, bytes, length, &problem);
   free(bytes);
@@ -1090,7 +1090,7 @@ static zx_value document(Workbook *book) {
 }
 
 static zx_value create_workbook(void) {
-  WorkbookHost host = {NULL, now, zone, random_number};
+  WorkbookHost host = {NULL, now, zone, random_number, NULL};
   Workbook *book = workbook_create(&host);
   return book ? document(book) : zxv_null();
 }

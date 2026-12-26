@@ -344,7 +344,7 @@ static void keep(const char *end, const unsigned char *bytes, size_t length) {
 
 static void open_and_use(unsigned char *bytes, size_t length, bool must) {
   keep("", bytes, length);
-  WorkbookHost host = {NULL, clock_of, NULL, NULL};
+  WorkbookHost host = {NULL, clock_of, NULL, NULL, NULL};
   const char *problem = NULL;
   Workbook *book = workbook_open(&host, bytes, length, &problem);
   if (!book && !problem) {

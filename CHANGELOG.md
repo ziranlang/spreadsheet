@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Refresh ATL_LAST formulas and dependent cells when a host supplies a tag feed.
 - Open overlapping Excel rule ranges and retain common worksheet filters in Gnumeric and ODS.
 - Refresh Excel pivot results after source edits, including after Gnumeric and ODS saves.
 - Recalculate sparse and array what-if tables, logarithmic fits, normality tests and time series after edits.

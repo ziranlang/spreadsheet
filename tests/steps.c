@@ -38,7 +38,7 @@ static double noon(void *state) {
   return 46157.5;
 }
 
-static const WorkbookHost host = {NULL, noon, NULL, NULL};
+static const WorkbookHost host = {NULL, noon, NULL, NULL, NULL};
 
 static int32_t sheet_called(const State *state, const char *name, size_t length) {
   for (int32_t at = 0; at < workbook_sheet_count(state->book); at++) {

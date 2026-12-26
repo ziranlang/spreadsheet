@@ -244,7 +244,7 @@ static void show_omission(void *state, const char *name, size_t length) {
 }
 
 int main(int count, char **args) {
-  WorkbookHost host = {NULL, noon, NULL, NULL};
+  WorkbookHost host = {NULL, noon, NULL, NULL, NULL};
   FILE *file = count > 1 ? fopen(args[1], "rb") : NULL;
   const char *problem;
   if (!file) {

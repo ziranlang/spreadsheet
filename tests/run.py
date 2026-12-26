@@ -76,6 +76,8 @@ SAFE = {
 def programs(name: str) -> list[tuple[list[str], str | None]]:
     """The runs of a suite: a command and the cases for its standard input."""
     tool = str(BUILD / name)
+    if name == "feed":
+        return [([tool], None)]
     if name == "random":
         return [([tool, str(1 + 60 * at), "60"], None) for at in range(4)]
     if name == "steps":
@@ -109,7 +111,7 @@ def programs(name: str) -> list[tuple[list[str], str | None]]:
 
 
 STEPS = "kept.txt follow.txt limits.txt distributions.txt finance.txt duplicate.txt arrays.txt".split()
-SUITES = "random steps ods_formats ods_formulas files damaged hostile xml".split()
+SUITES = "random feed steps ods_formats ods_formulas files damaged hostile xml".split()
 
 
 def run(job: tuple[list[str], str | None]) -> tuple[bool, str]:

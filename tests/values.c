@@ -50,7 +50,7 @@ static void print_value(const FormulaValue *value) {
 
 int main(int count, char **arguments) {
   static char line[70000];
-  WorkbookHost host = {NULL, noon, NULL, half};
+  WorkbookHost host = {NULL, noon, NULL, half, NULL};
   FILE *cases = fopen(arguments[1], "r");
   Workbook *book = NULL;
   int32_t sheet = 0;

@@ -73,3 +73,9 @@ public editor API on the same synthetic pivot reports. See the [pivot benchmarks
 for timings and the command to reproduce them.
 
 All documents in `tests` are made up.
+
+A C host can supply `WorkbookHost.last_value` and call `workbook_refresh` when
+its tags change. The provider belongs to that host and does not travel with
+the file. The ZX editor supplies no feed. `ATL_LAST` then returns `#N/A`.
+Run `python3 tests/run.py feed` to check updates and reopening with and without
+a provider in both writable formats.
