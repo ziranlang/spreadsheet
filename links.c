@@ -1012,9 +1012,13 @@ static bool describe(void *state, int32_t sheet, int32_t row, int32_t column,
     const FormulaTree *tree = cell->formula->tree->tree;
     for (int32_t at = 0; at < tree->token_count && !info->subtotal; at++) {
       const FormulaToken *token = &tree->tokens[at];
-      info->subtotal = token->kind == FORMULA_TOKEN_FUNCTION &&
-                       !formula_compare_text(tree->text + token->start,
-                                             token->end - token->start, "SUBTOTAL", 8);
+      if (token->kind == FORMULA_TOKEN_FUNCTION) {
+        const char *name = tree->text + token->start;
+        size_t length = token->end - token->start;
+        info->subtotal = !formula_compare_text(name, length, "SUBTOTAL", 8) ||
+                         !formula_compare_text(name, length, "AGGREGATE", 9) ||
+                         !formula_compare_text(name, length, "_xlfn.AGGREGATE", 15);
+      }
     }
   }
   return true;

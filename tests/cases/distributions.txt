@@ -39,3 +39,50 @@ C3	#NUM!
 C4	#N/A
 set A1	1
 C2	0.07417990
+new
+set A1	1
+set A2	2
+set A3	3
+set A4	=SUBTOTAL(9,A1:A3)
+set A5	=_xlfn.AGGREGATE(9,0,A1:A4)
+set A6	=1/0
+hide A2
+set B1	=_xlfn.LET(x,A1,y,x+1,x+y)
+set B2	=SUM(_xlfn._xlws.FILTER(A1:A3,A1:A3>1))
+set B3	=FILTER(A1:A3,A1:A3>10)
+set B4	=AGGREGATE(9,3,A1:A6)
+set B5	=AGGREGATE(9,7,A1:A6)
+set B6	=AGGREGATE(9,0,A1:A6)
+set B7	=AGGREGATE(14,6,A1:A3,4)
+set B8	=LET(x,A6,x+1)
+B1	3
+B2	5
+B3	#CALC!
+B4	4
+B5	16
+B6	#DIV/0!
+B7	#NUM!
+B8	#DIV/0!
+save gnumeric
+B1	3
+B2	5
+B3	#CALC!
+B4	4
+B5	16
+B6	#DIV/0!
+B7	#NUM!
+B8	#DIV/0!
+set A1	4
+B1	9
+B2	9
+B4	7
+B5	25
+save ods
+B1	9
+B2	9
+B3	#CALC!
+B4	7
+B5	25
+B6	#DIV/0!
+B7	#NUM!
+B8	#DIV/0!

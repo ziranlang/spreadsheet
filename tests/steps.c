@@ -7,6 +7,7 @@
  *                           rows|columns AT COUNT, where a negative COUNT deletes,
  *                           rename OLD<TAB>NEW, duplicate NAME<TAB>NEW, drop NAME and
  *                           copy A1:B2<TAB>D4
+ *   hide A1:A2              hides the rows of the range
  *   undo                    takes the last change back
  *   A1<TAB>12               compares the text a cell shows
  *   text A1<TAB>=B1+1       compares the text for editing
@@ -121,6 +122,11 @@ static bool change(State *state, const char *command, const char *left,
     return false;
   }
   state->steps[state->step_count++] = workbook_snapshot(book);
+  if (!strcmp(command, "hide")) {
+    return find_area(state, left) &&
+           workbook_hide(book, state->sheet, true, state->area.top, state->area.bottom,
+                         true);
+  }
   if (!strcmp(command, "set")) {
     return find_area(state, left) &&
            workbook_set_cell(book, state->sheet, state->area.top, state->area.left,

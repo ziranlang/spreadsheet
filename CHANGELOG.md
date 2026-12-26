@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recalculate LET, FILTER and AGGREGATE, including hidden rows and nested totals.
+
 - Recalculate normal probabilities and t-tests after edits and reopening saved files.
 - Read Excel chart gaps, overlap and doughnut hole sizes written with a percent sign.
 - Recalculate supported Excel regex formulas after edits, copying and reopening.
