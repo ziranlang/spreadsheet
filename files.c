@@ -390,6 +390,10 @@ Workbook *workbook_open(const WorkbookHost *host, const unsigned char *bytes,
     workbook_drop_sheet(book, book->sheets[0]);
     book->sheet_count = 0;
     bool good = read_file(&loader, bytes, length) && !book->failed;
+    if (good && loader.bindings) {
+      restore_table_bindings(&loader);
+      good = !book->failed;
+    }
     if (good && !book->sheet_count) {
       good = workbook_append_sheet(book, workbook_new_sheet(book, "Sheet1"));
     }

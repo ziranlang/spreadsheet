@@ -10,15 +10,51 @@ struct XlsxTable {
   WorkbookArea area;
   int headers, totals;
   const char **columns;
+  const char *style;
+  uint32_t accent;
+  bool first, last, rows, cols;
 };
 
 static const char *table_attr(XmlReader *xml, const char *key) {
   return xml_get(xml, XML_NONE, key);
 }
 
-void xlsx_read_table(Package *p, Sheet *sheet) {
-  XmlReader *xml = p->xml;
-  Workbook *book = p->book;
+/* Built-in families repeat in groups of seven (neutral and six accents). */
+static int style_index(const char *name) {
+  if (!name) {
+    return -1;
+  }
+  const char *families[] = {"TableStyleLight", "TableStyleMedium", "TableStyleDark"};
+  const int limits[] = {21, 28, 11};
+  for (int i = 0; i < 3; i++) {
+    size_t n = strlen(families[i]);
+    if (strncmp(name, families[i], n)) {
+      continue;
+    }
+    const char *digits = name + n;
+    if (!*digits || *digits == '0' || strspn(digits, "0123456789") != strlen(digits)) {
+      return -1;
+    }
+    int64_t id = xml_integer(digits, 0);
+    if (id > 0 && id <= limits[i]) {
+      return (id - 1) % 7;
+    }
+  }
+  return -1;
+}
+
+static void read_table(Loader *, Sheet *, XmlReader *, const uint32_t *);
+
+void xlsx_read_table(Package *p, Sheet *sheet, const uint32_t *theme) {
+  if (xml_is(p->xml, MAIN, "table")) {
+    read_table(p->loader, sheet, p->xml, theme);
+  }
+}
+
+static void read_table(Loader *loader, Sheet *sheet, XmlReader *xml,
+                       const uint32_t *theme) {
+  int depth = xml->depth, space = xml->space;
+  Workbook *book = loader->book;
   WorkbookArea a;
   const char *name = table_attr(xml, "displayName");
   if (!name) {
@@ -26,13 +62,13 @@ void xlsx_read_table(Package *p, Sheet *sheet) {
   }
   int64_t h = xml_integer(table_attr(xml, "headerRowCount"), 1),
           t = xml_integer(table_attr(xml, "totalsRowCount"), 0);
-  if (!xml_is(xml, MAIN, "table") || !name || !*name ||
+  if (!xml_is(xml, space, "table") || !name || !*name ||
       !read_area(table_attr(xml, "ref"), &a) || h < 0 || h > 1 || t < 0 || t > 1 ||
       a.bottom - a.top + 1 < h + t) {
     return;
   }
   int width = a.right - a.left + 1, n = 0;
-  if (!loader_room(p->loader, sizeof(XlsxTable) + width * sizeof(char *))) {
+  if (!loader_room(loader, sizeof(XlsxTable) + width * sizeof(char *))) {
     return;
   }
   XlsxTable *table = formula_allocate(&book->table_storage, sizeof *table);
@@ -40,6 +76,7 @@ void xlsx_read_table(Package *p, Sheet *sheet) {
     book->failed = true;
     return;
   }
+  memset(table, 0, sizeof *table);
   table->name = workbook_text(book, name, strlen(name));
   table->area = a;
   table->headers = h;
@@ -48,19 +85,39 @@ void xlsx_read_table(Package *p, Sheet *sheet) {
   if (!table->columns) {
     book->failed = true;
   }
-  while (!book->failed && xml_child(xml, 1)) {
-    if (!xml_is(xml, MAIN, "tableColumns")) {
+  while (!book->failed && xml_child(xml, depth)) {
+    if (xml_is(xml, space, "tableStyleInfo")) {
+      const char *style = table_attr(xml, "name");
+      if (!style) {
+        continue;
+      }
+      table->style = workbook_text(book, style, strlen(style));
+      table->first = xml_true(table_attr(xml, "showFirstColumn"), false);
+      table->last = xml_true(table_attr(xml, "showLastColumn"), false);
+      table->rows = xml_true(table_attr(xml, "showRowStripes"), false);
+      table->cols = xml_true(table_attr(xml, "showColumnStripes"), false);
+      int64_t color = xml_integer(table_attr(xml, "accent"), 0);
+      if (!theme && color >= 0 && color <= 0xffffff) {
+        table->accent = color;
+      }
       continue;
     }
-    while (xml_child(xml, 2)) {
+    if (!xml_is(xml, space, "tableColumns")) {
+      continue;
+    }
+    while (xml_child(xml, depth + 1)) {
       const char *key = table_attr(xml, "name");
-      if (!xml_is(xml, MAIN, "tableColumn") || !key || !*key || n >= width) {
+      if (!xml_is(xml, space, "tableColumn") || !key || !*key || n >= width) {
         return;
       }
       table->columns[n++] = workbook_text(book, key, strlen(key));
     }
   }
   if (!book->failed && !xml->problem && n == width) {
+    int index = style_index(table->style);
+    if (theme && index >= 0) {
+      table->accent = theme[index ? index + 3 : 0];
+    }
     table->next = sheet->tables;
     sheet->tables = table;
     book->has_tables = true;
@@ -433,4 +490,204 @@ bool workbook_grow_tables(Workbook *book, Sheet *sheet, const WorkbookArea *edit
     return true;
   }
   return false;
+}
+
+/* Keep table decoration separate from direct formatting. The same calculation
+ * covers blank cells and newly added rows without expanding a large rectangle. */
+const WorkbookLook *workbook_table_look(Workbook *book, const Sheet *sheet, int row,
+                                        int col, const WorkbookLook *base) {
+  for (const XlsxTable *t = sheet->tables; t; t = t->next) {
+    WorkbookArea a = t->area;
+    if (row < a.top || row > a.bottom || col < a.left || col > a.right ||
+        style_index(t->style) < 0) {
+      continue;
+    }
+    bool header = t->headers && row == a.top, total = t->totals && row == a.bottom;
+    bool light = strstr(t->style, "Light") != NULL,
+         dark = strstr(t->style, "Dark") != NULL;
+    bool stripe = (t->rows && (row - a.top - t->headers) % 2 == 0) ||
+                  (t->cols && (col - a.left) % 2 == 0);
+    WorkbookLook look = *base;
+    look.bold |=
+        header || total || (t->first && col == a.left) || (t->last && col == a.right);
+    bool solid = (header && !light) || dark;
+    if (!base->has_fill && (solid || (!header && !total && stripe))) {
+      double tint = header || total ? 0
+                    : dark          ? (stripe ? -0.25 : -0.5)
+                    : light         ? 0.9
+                                    : 0.8;
+      look.has_fill = true;
+      look.pattern = 1;
+      look.fill = (xlsx_tinted(t->accent, tint) << 8) | 255;
+      if (solid && !base->has_ink) {
+        look.has_ink = true;
+        look.ink = 0xffffffff;
+      }
+    }
+    if (header && light && !base->has_ink) {
+      look.has_ink = true;
+      look.ink = (t->accent << 8) | 255;
+    }
+    const WorkbookLook *kept = workbook_keep_look(book, &look);
+    return kept ? kept : base;
+  }
+  return base;
+}
+
+static void put_binding(XmlText *out, const Formula *f, const Name *name, int row,
+                        int col) {
+  if (!f || !f->structured) {
+    return;
+  }
+  xml_put(out, "<zt:binding");
+  if (name) {
+    xml_put_attribute(out, "name", name->name);
+    xml_put_integer(out, "local", name->sheet != -1);
+  } else {
+    xml_put_integer(out, "row", row);
+    xml_put_integer(out, "column", col);
+  }
+  xml_put_integer(out, "originRow", f->row);
+  xml_put_integer(out, "originColumn", f->column);
+  xml_put_attribute(out, "formula", f->structured);
+  xml_put(out, "/>");
+}
+
+void put_tables(XmlText *out, const Workbook *book, const Sheet *sheet) {
+  if (!book->has_tables) {
+    return;
+  }
+  xml_put(out, "<zt:tables xmlns:zt=\"" TABLE_NAMESPACE "\">");
+  for (const XlsxTable *t = sheet->tables; t; t = t->next) {
+    xml_put(out, "<zt:table ref=\"");
+    put_area(out, &t->area);
+    xml_put(out, "\"");
+    xml_put_attribute(out, "name", t->name);
+    xml_put_integer(out, "headerRowCount", t->headers);
+    xml_put_integer(out, "totalsRowCount", t->totals);
+    xml_put(out, "><zt:tableColumns>");
+    for (int i = 0; i <= t->area.right - t->area.left; i++) {
+      xml_put(out, "<zt:tableColumn");
+      xml_put_attribute(out, "name", t->columns[i]);
+      xml_put(out, "/>");
+    }
+    xml_put(out, "</zt:tableColumns>");
+    if (t->style) {
+      xml_put(out, "<zt:tableStyleInfo");
+      xml_put_attribute(out, "name", t->style);
+      xml_put_integer(out, "accent", t->accent);
+      xml_put_integer(out, "showFirstColumn", t->first);
+      xml_put_integer(out, "showLastColumn", t->last);
+      xml_put_integer(out, "showRowStripes", t->rows);
+      xml_put_integer(out, "showColumnStripes", t->cols);
+      xml_put(out, "/>");
+    }
+    xml_put(out, "</zt:table>");
+  }
+  Cursor cursor = workbook_cursor(&sheet->cells, NULL);
+  for (Cell *cell; !out->failed && (cell = workbook_next(&cursor));) {
+    put_binding(out, cell->formula, NULL, cursor.row, cursor.column);
+  }
+  for (int i = 0; book->names && i < book->names->count; i++) {
+    const Name *name = &book->names->items[i];
+    if (name->sheet == sheet->id || (name->sheet == -1 && sheet == book->sheets[0])) {
+      put_binding(out, name->formula, name, 0, 0);
+    }
+  }
+  xml_put(out, "</zt:tables>\n");
+}
+
+typedef struct TableBinding {
+  struct TableBinding *next;
+  Sheet *sheet;
+  const char *name, *text;
+  int home, row, col, r, c;
+} TableBinding;
+
+void read_tables(Loader *loader, Sheet *sheet, XmlReader *xml) {
+  Workbook *book = loader->book;
+  int depth = xml->depth;
+  while (!book->failed && xml_child(xml, depth)) {
+    if (xml_is(xml, TABLE_XML, "table")) {
+      read_table(loader, sheet, xml, NULL);
+      continue;
+    }
+    if (!xml_is(xml, TABLE_XML, "binding")) {
+      continue;
+    }
+    const char *name = table_attr(xml, "name"), *text = table_attr(xml, "formula");
+    int64_t row = xml_integer(table_attr(xml, "row"), 0),
+            col = xml_integer(table_attr(xml, "column"), 0),
+            r = xml_integer(table_attr(xml, "originRow"), -1),
+            c = xml_integer(table_attr(xml, "originColumn"), -1);
+    if (!text || row < 0 || row >= WORKBOOK_ROWS || col < 0 ||
+        col >= WORKBOOK_COLUMNS || r < 0 || r >= WORKBOOK_ROWS || c < 0 ||
+        c >= WORKBOOK_COLUMNS) {
+      continue;
+    }
+    if (!loader_room(loader,
+                     sizeof(TableBinding) + strlen(text) + (name ? strlen(name) : 0))) {
+      return;
+    }
+    TableBinding *b = formula_allocate(&book->table_storage, sizeof *b);
+    if (!b) {
+      book->failed = true;
+      return;
+    }
+    *b = (TableBinding){loader->bindings,
+                        sheet,
+                        name ? workbook_text(book, name, strlen(name)) : NULL,
+                        workbook_text(book, text, strlen(text)),
+                        xml_true(table_attr(xml, "local"), false) ? sheet->id : -1,
+                        row,
+                        col,
+                        r,
+                        c};
+    loader->bindings = b;
+  }
+}
+
+/* Later sheets can supply the table. Only restore a selector when it still
+ * describes the native formula, since an external editor may have changed it. */
+void restore_table_bindings(Loader *loader) {
+  Workbook *book = loader->book;
+  for (TableBinding *b = loader->bindings; b && !book->failed; b = b->next) {
+    Formula **slot = NULL;
+    if (b->name) {
+      for (int i = 0; book->names && i < book->names->count; i++) {
+        Name *n = &book->names->items[i];
+        if (n->sheet == b->home && !strcmp(n->name, b->name)) {
+          slot = &n->formula;
+          break;
+        }
+      }
+    } else {
+      Cell *cell = workbook_find(&b->sheet->cells, b->row, b->col);
+      if (cell) {
+        slot = &cell->formula;
+      }
+    }
+    if (!slot || !*slot) {
+      continue;
+    }
+    Formula *old = *slot,
+            *next = workbook_table_formula(book, b->name ? NULL : b->sheet, b->text,
+                                           strlen(b->text), b->r, b->c, old->array);
+    if (!next) {
+      continue;
+    }
+    FormulaMark mark = formula_mark(&book->arena);
+    FormulaText a = {.arena = &book->arena}, z = {.arena = &book->arena};
+    formula_relocate(old->tree->tree, 0, 0, &a);
+    formula_relocate(next->tree->tree, old->row - next->row, old->column - next->column,
+                     &z);
+    if (!a.failed && !z.failed && a.length && a.length == z.length &&
+        !memcmp(a.text, z.text, a.length)) {
+      *slot = next;
+      workbook_drop_formula(old);
+    } else {
+      workbook_drop_formula(next);
+    }
+    formula_release(&book->arena, mark);
+  }
 }

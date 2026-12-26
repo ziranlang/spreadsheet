@@ -89,7 +89,8 @@ static void write_cell(Workbook *book, XmlText *out, const Cursor *at,
 }
 
 static bool worksheet(Workbook *book, Sheet *sheet, XmlText *out) {
-  if (sheet->objects || sheet->pivots || sheet->visuals || sheet->filtered ||
+  if (sheet->objects || sheet->pivots || sheet->tables || sheet->visuals ||
+      sheet->filtered ||
       sheet->looks || sheet->columns || sheet->rows || sheet->tab_color ||
       sheet->tab_text || sheet->row_size ||
       (sheet->column_size && sheet->column_size != 48) || sheet->zoom || sheet->after ||

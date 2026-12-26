@@ -54,7 +54,8 @@ def write(path, grow=False):
                      '</filters></filterColumn></autoFilter><tableColumns count="4">'
                      '<tableColumn name="Units"/><tableColumn name="Price"/>'
                      '<tableColumn name="Gross amount"/><tableColumn name="Tax #"/>'
-                     '</tableColumns></table>')
+                     '</tableColumns><tableStyleInfo name="TableStyleMedium2" showFirstColumn="1" '
+                     'showRowStripes="1"/></table>')
 
 
 if __name__ == '__main__':

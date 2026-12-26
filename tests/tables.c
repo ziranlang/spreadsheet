@@ -1,4 +1,4 @@
-#include "../store.h"
+#include "../files.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -9,6 +9,39 @@ static void expect(Workbook *book, int col, const char *expected) {
     fprintf(stderr, "%c1: got %s expected %s\n", 'A' + col, value, expected);
     abort();
   }
+}
+
+/* Simulate an editor leaving a stale selector beside the native formula. */
+static void check_metadata(Workbook *book) {
+  XmlText xml = {0};
+  assert(workbook_write_gnumeric(book, &xml));
+  char *bindings = strstr(xml.text, "<zt:binding");
+  assert(bindings);
+  char *selector = strstr(bindings, "Sales[Price]");
+  char *style = strstr(xml.text, "TableStyleMedium2");
+  assert(selector && style);
+  memcpy(selector, "Sales[Units]", 12);
+  memcpy(style, "PrivateStyleNameX", 17);
+  const char *problem = NULL;
+  Workbook *copy = workbook_open(NULL, (unsigned char *)xml.text, xml.length, &problem);
+  xml_free(&xml);
+  assert(copy && !workbook_look(copy, 1, 0, 0)->has_fill);
+  assert(workbook_set_cell(copy, 1, 5, 1, "6", 1));
+  expect(copy, 0, "32");
+  expect(copy, 3, "38");
+  for (int format = WORKBOOK_GNUMERIC; format <= WORKBOOK_ODS; format++) {
+    size_t length;
+    unsigned char *saved = workbook_save(copy, format, &length);
+    assert(saved);
+    Workbook *again = workbook_open(NULL, saved, length, &problem);
+    free(saved);
+    XmlText check = {0};
+    assert(again && workbook_write_gnumeric(again, &check));
+    assert(strstr(check.text, "PrivateStyleNameX"));
+    xml_free(&check);
+    workbook_free(again);
+  }
+  workbook_free(copy);
 }
 
 static void check(Workbook *book) {
@@ -69,6 +102,26 @@ int main(int argc, char **argv) {
     assert(workbook_set_cell(book, 0, 0, 9, formula, strlen(formula)));
     expect(book, 9, "9");
     expect(book, 4, "146");
+    check_metadata(book);
+    for (int format = WORKBOOK_GNUMERIC; format <= WORKBOOK_ODS; format++) {
+      unsigned char *saved = workbook_save(book, format, &n);
+      assert(saved);
+      Workbook *copy = workbook_open(NULL, saved, n, &problem);
+      free(saved);
+      assert(copy);
+      assert(workbook_look(copy, 1, 0, 4)->fill == 0x4f81bdff);
+      assert(workbook_look(copy, 1, 1, 0)->bold);
+      assert(!workbook_look(copy, 1, 2, 1)->has_fill);
+      assert(workbook_set_cell(copy, 1, 5, 1, "6", 1));
+      expect(copy, 0, "38");
+      expect(copy, 2, "24");
+      expect(copy, 3, "38");
+      assert(workbook_hidden(copy, 1, true, 5));
+      assert(workbook_look(copy, 1, 5, 1)->has_fill);
+      assert(workbook_set_cell(copy, 1, 5, 4, "1", 1));
+      expect(copy, 9, "10");
+      workbook_free(copy);
+    }
     assert(workbook_restore(book, step));
     workbook_step_free(book, step);
     expect(book, 0, "24");

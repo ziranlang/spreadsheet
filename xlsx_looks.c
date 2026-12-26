@@ -84,7 +84,7 @@ static uint32_t shaded(uint32_t color, double times, double plus, double strong)
 }
 
 /* 18.8.19: a tint makes a color lighter or darker by its lightness. */
-static uint32_t tinted(uint32_t color, double tint) {
+uint32_t xlsx_tinted(uint32_t color, double tint) {
   if (!(tint >= -1 && tint <= 1) || tint == 0) {
     return color;
   }
@@ -152,7 +152,7 @@ uint32_t xlsx_color(const Package *package, const XlsxLooks *looks,
   } else if (!read_digits(attribute(package, "rgb"), &color)) {
     return otherwise;
   }
-  return tinted(color, xml_number(attribute(package, "tint"), 0)) << 8 | 0xff;
+  return xlsx_tinted(color, xml_number(attribute(package, "tint"), 0)) << 8 | 0xff;
 }
 
 /* 20.1.6.2. The twelve colors follow each other in this order. */

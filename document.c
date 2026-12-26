@@ -1689,6 +1689,10 @@ const WorkbookLook *workbook_look(const Workbook *book, int32_t sheet, int32_t r
   if (found && row >= 0 && row < WORKBOOK_ROWS && column >= 0 &&
       column < WORKBOOK_COLUMNS) {
     look = workbook_look_at(found->looks, row, column);
+    if (found->tables) {
+      look = workbook_table_look((Workbook *)book, found, row, column,
+                                 look ? look : &book->plain);
+    }
   }
   return look ? look : &book->plain;
 }

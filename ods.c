@@ -1808,6 +1808,8 @@ static bool read_table(Input *in) {
       }
     } else if (named(in, VISUAL_XML, "visuals")) {
       read_visuals(in->loader, sheet, in->xml);
+    } else if (named(in, TABLE_XML, "tables")) {
+      read_tables(in->loader, sheet, in->xml);
     } else if (named(in, PIVOT_XML, "pivots")) {
       read_pivots(in->loader, sheet, in->xml);
     } else if (in_table(in, "named-expressions")) {

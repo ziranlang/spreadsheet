@@ -65,8 +65,13 @@ and new categories that require a different layout raise `pivotTable` in
 
 Excel table references in cells and defined names become ordinary references to
 worksheet ranges. Headers, data, totals, current rows and contiguous column spans
-track edits. The `table` import warning remains because automatic table resizing
-and table styles are not retained. `tests/tables.py` exercises both save formats.
+track adjacent edits and pastes. Gnumeric and ODS files keep table bounds, labels,
+style names, stripe options and selectors in a Workbook extension. Other editors
+may drop the extension. Workbook restores selectors only when they still match
+the saved range formulas. It renders theme-based fills and emphasis for the
+built-in Light, Medium and Dark families. The `table` import warning remains
+because individual presets, borders and custom style definitions are incomplete.
+`tests/tables.py` exercises both save formats.
 
 `cellStyle` exposes conditional fills, normalized bar endpoints, icon set and index,
 and whether to hide the value. Numeric, min/max, percent, percentile and formula thresholds

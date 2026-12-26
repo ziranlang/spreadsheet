@@ -24,6 +24,7 @@ const XmlSpace gnumeric_spaces[] = {
     {"http://openoffice.org/2004/office", "ooo", OPEN_OFFICE},
     {FILTER_NAMESPACE, "zf", FILTER_XML},
     {VISUAL_NAMESPACE, "zv", VISUAL_XML},
+    {TABLE_NAMESPACE, "zt", TABLE_XML},
     {PIVOT_NAMESPACE, "zp", PIVOT_XML},
     {NULL, NULL, 0}};
 
@@ -754,6 +755,8 @@ static bool read_sheet(Input *in) {
       }
     } else if (xml_is(in->xml, VISUAL_XML, "visuals")) {
       read_visuals(in->loader, sheet, in->xml);
+    } else if (xml_is(in->xml, TABLE_XML, "tables")) {
+      read_tables(in->loader, sheet, in->xml);
     } else if (xml_is(in->xml, PIVOT_XML, "pivots")) {
       read_pivots(in->loader, sheet, in->xml);
     } else if (named(in, "MergedRegions")) {
@@ -1799,6 +1802,7 @@ static bool put_sheet(Workbook *book, XmlText *out, int32_t index, Numbers *numb
   xml_put(out, "</gnm:Cells>\n");
   put_visuals(out, sheet);
   put_pivots(out, sheet);
+  put_tables(out, book, sheet);
   if (sheet->merges && sheet->merges->count) {
     xml_put(out, "<gnm:MergedRegions>");
     for (int32_t at = 0; at < sheet->merges->count; at++) {

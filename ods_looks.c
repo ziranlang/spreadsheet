@@ -28,6 +28,7 @@ const XmlSpace ods_spaces[] = {
     {"http://www.gnumeric.org/v10.dtd", "gnm", ODS_OBJECT},
     {FILTER_NAMESPACE, "zf", FILTER_XML},
     {VISUAL_NAMESPACE, "zv", VISUAL_XML},
+    {TABLE_NAMESPACE, "zt", TABLE_XML},
     {PIVOT_NAMESPACE, "zp", PIVOT_XML},
     {NULL, NULL, 0}};
 

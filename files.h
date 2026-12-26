@@ -14,10 +14,15 @@ typedef struct {
   int32_t cells;
   /* What WORKBOOK_BYTES limits. */
   uint64_t bytes;
+  struct TableBinding *bindings;
 } Loader;
 
 /* Names of .gnumeric files, also used for WorkbookLook.rules and object elements. */
-enum { GNUMERIC = 1, PIVOT_XML = 100, VISUAL_XML = 101, FILTER_XML = 102 };
+enum { GNUMERIC = 1, PIVOT_XML = 100, VISUAL_XML = 101, FILTER_XML = 102, TABLE_XML = 103 };
+#define TABLE_NAMESPACE "https://ziran-lang.org/spreadsheet/tables/1"
+void put_tables(XmlText *out, const Workbook *book, const Sheet *sheet);
+void read_tables(Loader *loader, Sheet *sheet, XmlReader *xml);
+void restore_table_bindings(Loader *loader);
 #define FILTER_NAMESPACE "https://ziran-lang.org/spreadsheet/filters/1"
 #define VISUAL_NAMESPACE "https://ziran-lang.org/spreadsheet/visuals/1"
 void put_visuals(XmlText *out, const Sheet *sheet);
