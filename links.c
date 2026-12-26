@@ -1007,6 +1007,9 @@ static bool describe(void *state, int32_t sheet, int32_t row, int32_t column,
     memset(&text, 0, sizeof text);
     text.arena = &book->arena;
     workbook_formula_text(cell, row, column, &text);
+    info->tree = cell->formula->tree->tree;
+    info->row_shift = row - cell->formula->row;
+    info->column_shift = column - cell->formula->column;
     info->formula = text.text;
     info->formula_length = (uint32_t)text.length;
     const FormulaTree *tree = cell->formula->tree->tree;
