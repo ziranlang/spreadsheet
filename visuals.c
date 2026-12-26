@@ -1,13 +1,14 @@
 #include "xlsx.h"
 
 /* ECMA-376 Part 1, 18.3.1: cfRule, cfvo, colorScale, dataBar and iconSet.
- * Retain typed values only. The same grammar is used in our save extension. */
+ * The same grammar is used in our save extension. */
 enum { SCALE, BAR, ICON };
 
-enum { LOW, HIGH, NUMBER, PERCENT, PERCENTILE };
+enum { LOW, HIGH, NUMBER, PERCENT, PERCENTILE, EXPRESSION };
 
 static const char *const kinds[] = {"colorScale", "dataBar", "iconSet"};
-static const char *const limits[] = {"min", "max", "num", "percent", "percentile"};
+static const char *const limits[] = {"min",     "max",        "num",
+                                     "percent", "percentile", "formula"};
 static const char *const sets[] = {"3Arrows",         "3ArrowsGray",     "3Flags",
                                    "3TrafficLights1", "3TrafficLights2", "3Signs",
                                    "3Symbols",        "3Symbols2",       "4Arrows",
@@ -20,6 +21,8 @@ struct Visual {
   Visual *next;
   int64_t priority;
   int kind, count, type[5];
+  const char *formula[5];
+  bool valid;
   double value[5], min_length, max_length;
   bool inclusive[5], reverse, hide;
   const char *set;
@@ -45,30 +48,73 @@ static Visual *allocate_visual(Workbook *book, int32_t ranges) {
   return v;
 }
 
-void workbook_shift_visuals(Workbook *book, Sheet *sheet, const FormulaEdit *edit) {
+static void shift_visuals(Workbook *book, Sheet *sheet, const FormulaEdit *edit,
+                          bool local) {
   Visual **tail = &sheet->visuals;
   for (Visual *old = sheet->visuals; old; old = old->next) {
-    Visual *v = allocate_visual(book, old->ranges);
+    Visual *v = allocate_visual(book, local ? old->ranges : 0);
     if (!v) {
       return;
     }
     *v = *old;
-    v->areas = (WorkbookArea *)(v + 1);
-    v->ranges = 0;
     v->sheet = -1;
-    for (int i = 0; i < old->ranges; i++) {
-      WorkbookArea a = old->areas[i];
-      if (edit->rows ? workbook_shift_ends(edit, WORKBOOK_ROWS, &a.top, &a.bottom)
-                     : workbook_shift_ends(edit, WORKBOOK_COLUMNS, &a.left, &a.right)) {
-        v->areas[v->ranges++] = a;
+    if (local) {
+      v->areas = (WorkbookArea *)(v + 1);
+      v->ranges = 0;
+      for (int i = 0; i < old->ranges; i++) {
+        WorkbookArea a = old->areas[i];
+        if (edit->rows
+                ? workbook_shift_ends(edit, WORKBOOK_ROWS, &a.top, &a.bottom)
+                : workbook_shift_ends(edit, WORKBOOK_COLUMNS, &a.left, &a.right)) {
+          v->areas[v->ranges++] = a;
+        }
       }
     }
     if (v->ranges) {
+      for (int i = 0; i < v->count; i++) {
+        const char *text = v->formula[i];
+        if (!text) {
+          continue;
+        }
+        FormulaTree *tree = formula_parse(text, strlen(text));
+        if (!tree) {
+          book->failed = true;
+          return;
+        }
+        FormulaText next = {.arena = &book->visual_storage};
+        if (formula_shift(tree, edit, local, &next)) {
+          v->formula[i] = next.text;
+        }
+        formula_tree_free(tree);
+        if (next.failed) {
+          book->failed = true;
+          return;
+        }
+      }
       *tail = v;
       tail = &v->next;
     }
   }
   *tail = NULL;
+}
+
+void workbook_shift_visuals(Workbook *book, Sheet *sheet, const FormulaEdit *edit) {
+  shift_visuals(book, sheet, edit, true);
+  for (int32_t i = 0; i < book->sheet_count && !book->failed; i++) {
+    Sheet *other = book->sheets[i];
+    if (other == sheet) {
+      continue;
+    }
+    bool references = false;
+    for (Visual *v = other->visuals; v && !references; v = v->next) {
+      for (int j = 0; j < v->count; j++) {
+        references |= v->formula[j] && strchr(v->formula[j], '!');
+      }
+    }
+    if (references && (other = workbook_edit(book, i))) {
+      shift_visuals(book, other, edit, false);
+    }
+  }
 }
 
 static const char *attr_visual(XmlReader *xml, const char *name) {
@@ -120,15 +166,45 @@ static bool parse_visual(Loader *loader, Sheet *sheet, XmlReader *xml, Package *
     if (xml_is(xml, space, "cfvo") && v->count < 5) {
       int i = v->count++, t = 0;
       const char *type = attr_visual(xml, "type");
-      while (type && t < 5 && strcmp(type, limits[t])) {
+      while (type && t <= EXPRESSION && strcmp(type, limits[t])) {
         t++;
       }
-      if (!type || t == 5) {
+      if (!type || t > EXPRESSION) {
         return false;
       }
       v->type[i] = t;
       v->inclusive[i] = xml_true(attr_visual(xml, "gte"), true);
-      double x = t < NUMBER ? 0 : xml_number(attr_visual(xml, "val"), NAN);
+      const char *val = attr_visual(xml, "val");
+      if (t == EXPRESSION) {
+        if (!val || !*val) {
+          return false;
+        }
+        XmlText text = {0};
+        xml_put(&text, "=");
+        val += *val == '=';
+        if (package) {
+          xlsx_plain_formula(&text, val, strlen(val));
+        } else {
+          xml_put(&text, val);
+        }
+        FormulaTree *tree = text.failed ? NULL : formula_parse(text.text, text.length);
+        if (tree && loader_room(loader, text.length + 1)) {
+          char *saved =
+              formula_allocate(&loader->book->visual_storage, text.length + 1);
+          if (saved) {
+            v->formula[i] = memcpy(saved, text.text, text.length + 1);
+          } else {
+            loader->book->failed = true;
+          }
+        }
+        formula_tree_free(tree);
+        xml_free(&text);
+        if (!v->formula[i]) {
+          return false;
+        }
+        continue;
+      }
+      double x = t < NUMBER ? 0 : xml_number(val, NAN);
       if (!isfinite(x) || (t > NUMBER && (x < 0 || x > 100))) {
         return false;
       }
@@ -216,7 +292,11 @@ void put_visuals(XmlText *out, const Sheet *sheet) {
     for (int i = 0; i < v->count; i++) {
       xml_put(out, "<zv:cfvo");
       xml_put_attribute(out, "type", limits[v->type[i]]);
-      xml_put_number(out, "val", v->value[i]);
+      if (v->formula[i]) {
+        xml_put_attribute(out, "val", v->formula[i] + 1);
+      } else {
+        xml_put_number(out, "val", v->value[i]);
+      }
       if (!v->inclusive[i]) {
         xml_put_attribute(out, "gte", "0");
       }
@@ -251,7 +331,7 @@ static bool covered(const Visual *v, int n, int32_t row, int32_t col) {
 
 static bool thresholds(Workbook *book, int32_t sheet, Visual *v) {
   if (v->sheet == sheet && v->generation == book->visual_generation) {
-    return true;
+    return v->valid;
   }
   bool sort = false;
   double lo = INFINITY, hi = -INFINITY, *items = NULL;
@@ -289,9 +369,36 @@ static bool thresholds(Workbook *book, int32_t sheet, Visual *v) {
   if (sort) {
     qsort(items, n, sizeof *items, visual_compare);
   }
+  v->valid = true;
   for (int i = 0; i < v->count; i++) {
     double x = v->value[i], p = x / 100;
     switch (v->type[i]) {
+    case EXPRESSION: {
+      /* One scalar per cfvo, anchored at the first cell of sqref. */
+      const char *text = v->formula[i];
+      FormulaTree *tree = formula_parse(text, strlen(text));
+      if (!tree) {
+        free(items);
+        return false;
+      }
+      FormulaArena arena = {0};
+      FormulaContext context = {.host = &book->cells,
+                                .arena = &arena,
+                                .tree = tree,
+                                .sheet = sheet,
+                                .row = v->areas[0].top,
+                                .column = v->areas[0].left,
+                                .from_1904 = book->from_1904};
+      Value value = workbook_evaluate(book, &context);
+      if (value.kind == FORMULA_NUMBER && isfinite(value.as.number)) {
+        x = value.as.number;
+      } else {
+        v->valid = false;
+      }
+      formula_arena_free(&arena);
+      formula_tree_free(tree);
+      break;
+    }
     case LOW:
       x = lo;
       break;
@@ -314,7 +421,7 @@ static bool thresholds(Workbook *book, int32_t sheet, Visual *v) {
   free(items);
   v->sheet = sheet;
   v->generation = book->visual_generation;
-  return true;
+  return v->valid;
 }
 
 static double fraction(double x, double a, double b) {
