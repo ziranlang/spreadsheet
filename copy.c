@@ -156,6 +156,7 @@ bool workbook_paste(Workbook *book, int32_t at, int32_t row, int32_t column,
       touch_all(book, at, &old, &area, 0, 0);
       touch_all(book, at, &clip->cells, NULL, row, column);
     }
+    workbook_refresh_pivots(book, at, &area);
   }
   workbook_drop_cells(book, &old);
   return sheet && workbook_changed(book);

@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Open overlapping Excel rule ranges and retain common worksheet filters in Gnumeric and ODS.
-- Keep Excel pivots across Gnumeric and ODS saves, including grouped months and report filters.
+- Refresh Excel pivot results after source edits, including after Gnumeric and ODS saves.
 - Recalculate sparse and array what-if tables, logarithmic fits, normality tests and time series after edits.
 - Report known Excel import omissions and recalculate additional scientific and matrix functions.
 - List unsupported functions in formulas and defined names for document editors.

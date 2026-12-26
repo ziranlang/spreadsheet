@@ -414,6 +414,7 @@ static void follow_cells(Workbook *book, int32_t at, WorkbookClip *clip,
 static bool follow_sheet(Workbook *book, const char *old, const char *name) {
   for (int32_t at = 0; at < book->sheet_count; at++) {
     follow_cells(book, at, NULL, old, name);
+    workbook_follow_pivots(book, at, old, name, NULL);
   }
   for (WorkbookClip *clip = book->clips; clip; clip = clip->next) {
     follow_cells(book, 0, clip, old, name);
@@ -543,6 +544,7 @@ bool workbook_duplicate_sheet(Workbook *book, int32_t at, const char *name) {
   /* What named the sheet itself now names the copy. */
   follow_cells(book, at + 1, NULL, book->sheets[at]->name, copy->name);
   workbook_follow(book, at + 1, NULL, book->sheets[at]->name, copy->name);
+  workbook_follow_pivots(book, at + 1, book->sheets[at]->name, copy->name, NULL);
   int32_t count = book->names ? book->names->count : 0;
   for (int32_t i = 0; i < count; i++) {
     const Name *item = &book->names->items[i];
@@ -992,7 +994,9 @@ static bool put_cell(Workbook *book, int32_t at, Sheet *sheet, int32_t row,
     return false;
   }
   workbook_touch(book, at, row, column);
-  return true;
+  WorkbookArea area = {row, column, row, column};
+  workbook_refresh_pivots(book, at, &area);
+  return !book->failed;
 }
 
 static const WorkbookLook *with_format(Workbook *book, const void *state,
@@ -1091,6 +1095,7 @@ bool workbook_set_array(Workbook *book, int32_t at, const WorkbookArea *area,
   }
   workbook_drop_formula(formula);
   workbook_unlink(book);
+  workbook_refresh_pivots(book, at, area);
   return workbook_changed(book);
 }
 
@@ -1507,7 +1512,9 @@ static bool change_structure(Workbook *book, int32_t at, bool rows, int32_t star
     looks = old_looks;
     sizes = old_sizes;
     shift_things(book, sheet, &shift.edit);
-    workbook_shift_pivots(book, sheet, &shift.edit);
+    for (int32_t i = 0; i < book->sheet_count; i++) {
+      workbook_follow_pivots(book, i, sheet->name, sheet->name, &shift.edit);
+    }
     change_names(book, shift_text, &shift);
     workbook_follow(book, at, &shift.edit, NULL, NULL);
     workbook_unlink(book);
@@ -1796,6 +1803,7 @@ bool workbook_set_objects(Workbook *book, int32_t at, const WorkbookObject *item
 struct WorkbookStep {
   const Workbook *book;
   int32_t count, cells;
+  uint32_t omissions;
   Sheet **sheets;
   Names *names;
   bool from_1904;
@@ -1812,6 +1820,7 @@ WorkbookStep *workbook_snapshot(Workbook *book) {
   step->book = book;
   step->count = book->sheet_count;
   step->cells = workbook_cell_count(book);
+  step->omissions = book->xlsx_omissions;
   step->sheets = sheets;
   step->names = book->names;
   step->from_1904 = book->from_1904;
@@ -1912,6 +1921,7 @@ bool workbook_restore(Workbook *book, const WorkbookStep *step) {
   drop_names(book->names);
   book->names = step->names;
   book->from_1904 = step->from_1904;
+  book->xlsx_omissions = step->omissions;
   if (!places || !same) {
     workbook_unlink(book);
   }

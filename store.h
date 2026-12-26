@@ -313,6 +313,7 @@ struct Workbook {
   Arena answers;
   /* Immutable pivot layouts shared by sheet copies and undo states. */
   Arena pivot_storage;
+  bool has_pivots, pivot_formulas;
   /* What WORKBOOK_RESULTS limits: the calculated texts of all cells and snapshots. */
   size_t result_bytes;
   /* The last formula of workbook_chart_value. */
@@ -448,7 +449,10 @@ Sheet *workbook_new_sheet(Workbook *book, const char *name);
 bool workbook_append_sheet(Workbook *book, Sheet *sheet);
 bool workbook_pivot(void *state, const FormulaArea *table, const Value *measure,
                     const Value *pairs, int count, int32_t *row, int32_t *column);
-void workbook_shift_pivots(Workbook *book, Sheet *sheet, const FormulaEdit *edit);
+void workbook_start_pivots(Workbook *book);
+void workbook_follow_pivots(Workbook *book, int32_t at, const char *old,
+                            const char *name, const FormulaEdit *edit);
+void workbook_refresh_pivots(Workbook *book, int32_t at, const WorkbookArea *area);
 void workbook_drop_sheet(Workbook *book, Sheet *sheet);
 bool workbook_changed(Workbook *book);
 void workbook_prepare(Workbook *book);

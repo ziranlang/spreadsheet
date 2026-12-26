@@ -42,10 +42,15 @@ until a cell that it reads changes, and gives `#UNSUPPORTED!` from then on.
 
 When importing Excel pivot tables, Workbook saves the table and cache definitions,
 linked cache records and current result range in a sheet extension in `.gnumeric` and
-`.ods` files. Workbook can reopen those files and recalculate `GETPIVOTDATA` from the
-displayed results. Other editors may discard this extension. Source edits do not
-refresh a pivot. Incomplete or external pivot data still raises `pivotTable` in
-`importOmissions()`. CSV contains only cells.
+`.ods` files. Other editors may discard this extension. CSV contains only cells.
+
+Editing a local source range updates the existing pivot layout and dependent
+formulas, including `GETPIVOTDATA`. Workbook uses the current worksheet values
+and keeps the original Excel cache XML intact. It handles selected report items,
+grouped months, subtotals and multiple measures. The source and refreshed results
+survive a save and reopen. External or incomplete data, unsupported calculations
+and new categories that require a different layout raise `pivotTable` in
+`importOmissions()`. Check that warning before relying on saved totals.
 
 From `.xlsx` files this module leaves out color scales, data bars, icon sets, the criteria
 of filters, the newest chart kinds, grouped shapes and linked pictures. OpenDocument has

@@ -48,7 +48,7 @@ def sheet_data():
     return ''.join(rows)
 
 
-def write_book(path, reverse, records=None):
+def write_book(path, reverse, records=None, source_sheet="S", subtotal="sum"):
     # Changing shared-item order must not change the displayed axis order.
     first, second = (1, 0) if reverse else (0, 1)
     fields = ''
@@ -65,19 +65,25 @@ def write_book(path, reverse, records=None):
                  f'<{tag}Items count="3"><i><x v="0"/></i><i><x v="1"/></i>'
                  f'<i t="grand"><x/></i></{tag}Items>')
     spaces = f'xmlns="{SHEET}" xmlns:r="{OFFICE}"'
+    extra = '<sheet name="Inputs" sheetId="2" r:id="r4"/>' if source_sheet == 'Inputs' else ''
+    links = [('worksheet', 's.xml'), ('pivotCacheDefinition', 'cache1.xml'),
+             ('pivotCacheDefinition', 'cache2.xml')]
     with zipfile.ZipFile(path, 'w') as out:
+        if extra:
+            links.append(('worksheet', 'inputs.xml'))
+            out.writestr('xl/inputs.xml', f'<worksheet {spaces}><sheetData>{sheet_data()}</sheetData></worksheet>')
         out.writestr('_rels/.rels', relations(('officeDocument', 'xl/workbook.xml')))
         out.writestr('xl/workbook.xml', f'<workbook {spaces}><bookViews><workbookView/></bookViews><sheets>'
-                     '<sheet name="S" sheetId="1" r:id="r1"/></sheets><pivotCaches>'
+                     f'<sheet name="S" sheetId="1" r:id="r1"/>{extra}</sheets><pivotCaches>'
                      '<pivotCache cacheId="1" r:id="r2"/><pivotCache cacheId="2" r:id="r3"/>'
                      '</pivotCaches></workbook>')
-        out.writestr('xl/_rels/workbook.xml.rels', relations(('worksheet', 's.xml'),
-                     ('pivotCacheDefinition', 'cache1.xml'), ('pivotCacheDefinition', 'cache2.xml')))
+        out.writestr('xl/_rels/workbook.xml.rels', relations(*links))
         out.writestr('xl/s.xml', f'<worksheet {spaces}><sheetViews><sheetView workbookViewId="0"/>'
                      f'</sheetViews><sheetData>{sheet_data()}</sheetData></worksheet>')
         out.writestr('xl/_rels/s.xml.rels', relations(('pivotTable', 'p1.xml'), ('pivotTable', 'p2.xml')))
         for i, (location, source) in enumerate([('A1:D4', 'R1:T5'), ('F1:I4', 'V1:X5')], 1):
             out.writestr(f'xl/_rels/p{i}.xml.rels', relations(('pivotCacheDefinition', f'cache{i}.xml')))
+            owner = source_sheet if i == 1 else "S"
             attrs = 'saveData="0"'
             if records and i == 1:
                 attrs = 'r:id="r1" recordCount="4"'
@@ -95,14 +101,14 @@ def write_book(path, reverse, records=None):
                                  f'{rows}</pivotCacheRecords>')
             out.writestr(f'xl/cache{i}.xml',
                          f'<pivotCacheDefinition {spaces} {attrs}><cacheSource type="worksheet">'
-                         f'<worksheetSource ref="{source}" sheet="S"/></cacheSource>'
+                         f'<worksheetSource ref="{source}" sheet="{owner}"/></cacheSource>'
                          f'<cacheFields count="3">{fields}<cacheField name="Sales"/></cacheFields>'
                          '</pivotCacheDefinition>')
             out.writestr(f'xl/p{i}.xml',
                          f'<pivotTableDefinition {spaces} name="P{i}" cacheId="{i}" dataCaption="Values">'
                          f'<location ref="{location}" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/>'
                          f'<pivotFields count="3">{pivots}<pivotField dataField="1"/></pivotFields>{axes}'
-                         '<dataFields count="1"><dataField name="Sum of Sales" fld="2" subtotal="sum"/>'
+                         f'<dataFields count="1"><dataField name="Sum of Sales" fld="2" subtotal="{subtotal}"/>'
                          '</dataFields></pivotTableDefinition>')
 
 
@@ -148,6 +154,121 @@ def check_damaged(tool, steps, saved):
         subprocess.run([steps, script], check=True)
 
 
+def check_refresh(steps, path):
+    script = path.with_suffix('.txt')
+    for fmt, other in [('ods', 'gnumeric'), ('gnumeric', 'ods')]:
+        script.write_text(f"""open {path.name}
+set Q1	=D4*2
+Q1	200
+set T3	37
+C2	37
+P5	37
+D2	47
+C4	77
+D4	117
+Q1	234
+P1	117
+P2	117
+P3	70
+P4	77
+P6	1000
+N4	100
+undo
+T3	20
+P1	100
+Q1	200
+copy T5	T3
+P5	40
+P1	120
+undo
+set T3	=Q2+7
+P1	87
+set Q2	30
+P1	117
+save {fmt}
+P1	117
+Q1	234
+T3	37
+set Q2	40
+P5	47
+P1	127
+set R3	South
+D2	10
+D3	117
+C3	87
+C2\t
+P5	#REF!
+P1	127
+undo
+P5	47
+set T3\t
+P1	80
+undo
+set T3	=1/0
+P1	#DIV/0!
+P3	70
+undo
+P1	127
+duplicate S	Copy
+set Copy!T3	12
+Copy!P1	92
+P1	127
+rename S	Data
+rows 1 2
+save {other}
+Data!P3	127
+set Data!T5	17
+Data!P3	97
+Copy!P1	92
+set Copy!T3	24
+Copy!P1	104
+Data!P3	97
+""")
+        subprocess.run([steps, script], check=True)
+
+
+def check_sources(tool, steps, folder):
+    path = folder / 'cross.xlsx'
+    script = path.with_suffix('.txt')
+    write_book(path, True, 'present', source_sheet='Inputs')
+    script.write_text(f"""open {path.name}
+set T3	55
+P1	100
+set Inputs!T3	37
+P1	117
+undo
+P1	100
+rename Inputs	Records
+save ods
+set Records!T3	27
+P1	107
+duplicate S	Other
+set Records!T3	29
+P1	109
+Other!P1	109
+drop Records
+duplicate S	Records
+save gnumeric
+set Records!T3	99
+P1	109
+Other!P1	109
+""")
+    subprocess.run([steps, script], check=True)
+    for options in [dict(source_sheet='Missing'), dict(subtotal='other')]:
+        write_book(path, False, **options)
+        for doc in [path, verify_parts(tool, path, 'gnumeric'), verify_parts(tool, path, 'ods')]:
+            assert subprocess.check_output([tool, doc, '--omissions']) == b'pivotTable\n'
+    # Source data after the edit is 10, 20, 30, 20. Check the aggregates
+    # against direct arithmetic, including sample and population divisors.
+    for subtotal, wanted in [('sum', 80), ('count', 4), ('countNums', 4), ('average', 20),
+                             ('min', 10), ('max', 30), ('product', 120000), ('var', 200 / 3),
+                             ('varp', 50), ('stdDev', (200 / 3)**0.5), ('stdDevp', 50**0.5)]:
+        write_book(path, False, subtotal=subtotal)
+        script.write_text(f'open {path.name}\nset T5\t20\nset Q1\t=ROUND(P1*1000,0)\n'
+                          f'Q1\t{round(wanted * 1000)}\nsave ods\nQ1\t{round(wanted * 1000)}\n')
+        subprocess.run([steps, script], check=True)
+
+
 def check(tool, steps):
     with tempfile.TemporaryDirectory() as directory:
         for reverse in (False, True):
@@ -174,6 +295,7 @@ P1	100
 P6	1000
 """)
             subprocess.run([steps, script], check=True)
+            check_refresh(steps, path)
             warnings = subprocess.check_output([tool, path, '--omissions'], text=True).splitlines()
             assert warnings == [], (path.name, warnings)
             checks = ''.join(f'P{n}\t{value}\n' for n, (_, value) in enumerate(CASES, 1))
@@ -221,6 +343,7 @@ Copy!P1	100
 
         check_damaged(tool, steps, path.with_suffix('.gnumeric'))
         check_report(pathlib.Path(directory), steps)
+        check_sources(tool, steps, pathlib.Path(directory))
         for problem in ('missing', 'short', 'external'):
             path = pathlib.Path(directory) / f'{problem}.xlsx'
             write_book(path, False, problem)

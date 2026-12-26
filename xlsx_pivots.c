@@ -1,51 +1,6 @@
 #include "xlsx.h"
 
-/* ECMA-376 part 1, 18.10. Pivot results are already materialized in the
- * worksheet. Axis entries index pivot items, which in turn index the cache's
- * shared values. Never infer a pivot or an item from cell captions. */
-typedef struct {
-  void *data;
-  int count;
-} List;
-
-typedef struct {
-  const char *name, *caption;
-  List values, items;
-  bool page;
-  int selection;
-} Field;
-
-typedef struct {
-  const char *name;
-  int field;
-} Measure;
-
-typedef struct {
-  int index;
-  const char *caption;
-  bool hidden;
-} Item;
-
-typedef struct {
-  List indices;
-  int measure;
-  bool grand, subtotal, skip;
-} Entry;
-
-typedef struct {
-  List fields, entries;
-  int offset;
-} Axis;
-
-typedef struct Pivot {
-  const struct Pivot *next;
-  WorkbookArea area;
-  List fields, measures;
-  Axis rows, columns;
-  const char *definition, *cache, *records, *records_id;
-  int64_t record_count;
-  bool partial;
-} Pivot;
+#include "pivots.h"
 
 static void *storage(Workbook *book, size_t bytes) {
   void *p = formula_allocate(&book->pivot_storage, bytes);
@@ -73,8 +28,6 @@ static void *append(Workbook *book, List *list, size_t size) {
   list->count++;
   return (char *)list->data + n * size;
 }
-
-#define AT(list, type, i) (((type *)(list).data)[i])
 
 static int index_of(XmlReader *xml, const char *name, int missing) {
   int64_t i = xml_integer(xml_get(xml, XML_NONE, name), missing);
@@ -131,10 +84,10 @@ static bool read_cache(Package *p, Pivot *table) {
       const char *type = xml_get(xml, XML_NONE, "type");
       if (type && !strcmp(type, "worksheet") && xml_child(xml, 2) &&
           xml_is(xml, MAIN, "worksheetSource")) {
-        WorkbookArea source;
-        local = !xml_get(xml, OFFICE_RELATIONS, "id") &&
-                xml_get(xml, XML_NONE, "sheet") &&
-                read_area(xml_get(xml, XML_NONE, "ref"), &source);
+        table->sheet = label(p, "sheet");
+        local = !xml_get(xml, OFFICE_RELATIONS, "id") && table->sheet &&
+                *table->sheet &&
+                read_area(xml_get(xml, XML_NONE, "ref"), &table->source);
       }
     }
     if (!xml_is(xml, MAIN, "cacheFields")) {
@@ -149,18 +102,23 @@ static bool read_cache(Package *p, Pivot *table) {
         return false;
       }
       field->name = label(p, "name");
+      table->partial |= !field->name || xml_get(xml, XML_NONE, "formula") != NULL;
       while (xml_child(xml, 3)) {
         if (xml_is(xml, MAIN, "fieldGroup")) {
           /* ECMA-376 18.10, fieldGroup: pivot items address the grouped
            * labels (e.g. months), not the dates of the underlying records. */
           List groups = {0};
           while (xml_child(xml, 4)) {
+            if (xml_is(xml, MAIN, "rangePr")) {
+              field->months = same_text(xml_get(xml, XML_NONE, "groupBy"), "months") &&
+                              index_of(xml, "groupInterval", 1) == 1;
+            }
             if (xml_is(xml, MAIN, "groupItems") && !read_values(p, &groups)) {
               return false;
             }
           }
           field->values = groups;
-          table->partial |= !groups.count;
+          table->partial |= !groups.count || !field->months;
         } else if (xml_is(xml, MAIN, "sharedItems") &&
                    !read_values(p, &field->values)) {
           return false;
@@ -168,7 +126,8 @@ static bool read_cache(Package *p, Pivot *table) {
       }
     }
   }
-  table->partial |= !local;
+  table->partial |=
+      !local || table->source.right - table->source.left + 1 != table->fields.count;
   return !xml->problem && table->fields.count;
 }
 
@@ -184,6 +143,7 @@ static bool read_fields(Package *p, Pivot *table) {
     }
     Field *field = &AT(table->fields, Field, n++);
     field->caption = label(p, "name");
+    table->partial |= xml_true(xml_get(xml, XML_NONE, "autoShow"), false);
     while (xml_child(xml, 3)) {
       if (!xml_is(xml, MAIN, "items")) {
         continue;
@@ -197,6 +157,8 @@ static bool read_fields(Package *p, Pivot *table) {
           return false;
         }
         item->index = index_of(xml, "x", -1);
+        table->partial |= item->index >= field->values.count ||
+                          xml_true(xml_get(xml, XML_NONE, "f"), false);
         item->caption = label(p, "n");
         item->hidden = xml_true(xml_get(xml, XML_NONE, "h"), false);
       }
@@ -263,7 +225,7 @@ static bool read_axis(Package *p, Axis *axis, bool fields) {
 
 /* Validate references against actual elements, never the XML count hints.
  * Keep incomplete XML available for export even when a lookup cannot use it. */
-static bool complete_axis(const Pivot *table, const Axis *axis, int extent) {
+static bool complete_axis(Pivot *table, Axis *axis, int extent) {
   if (axis->offset < 0 || axis->offset >= extent ||
       axis->entries.count > extent - axis->offset ||
       (axis->fields.count && !axis->entries.count)) {
@@ -271,8 +233,36 @@ static bool complete_axis(const Pivot *table, const Axis *axis, int extent) {
   }
   for (int i = 0; i < axis->fields.count; i++) {
     int f = AT(axis->fields, int, i);
-    if (f != -2 && (f < 0 || f >= table->fields.count)) {
+    if (f == -2) {
+      axis->measures = true;
+    } else if (f < 0 || f >= table->fields.count) {
       return false;
+    } else {
+      AT(table->fields, Field, f).dimension = true;
+    }
+  }
+  for (int i = 0; i < axis->entries.count; i++) {
+    const Entry *e = &AT(axis->entries, Entry, i);
+    if (axis->measures && (e->measure < 0 || e->measure >= table->measures.count)) {
+      return false;
+    }
+    for (int j = 0; !e->skip && !e->grand && j < axis->fields.count; j++) {
+      int f = AT(axis->fields, int, j);
+      if (f == -2) {
+        continue;
+      }
+      const Field *field = &AT(table->fields, Field, f);
+      int index = j < e->indices.count ? AT(e->indices, int, j) : -1;
+      if (index < 0 || index >= field->items.count) {
+        if (!e->subtotal || index >= 0) {
+          return false;
+        }
+        continue;
+      }
+      int value = AT(field->items, Item, index).index;
+      if ((!e->subtotal && value < 0) || value >= field->values.count) {
+        return false;
+      }
     }
   }
   return true;
@@ -310,6 +300,8 @@ static bool read_table(Package *p, Pivot *table) {
           table->partial = true;
         }
       }
+    } else if (xml_is(xml, MAIN, "filters")) {
+      table->partial = true;
     } else if (xml_is(xml, MAIN, "dataFields")) {
       while (xml_child(xml, 2)) {
         if (!xml_is(xml, MAIN, "dataField")) {
@@ -321,6 +313,15 @@ static bool read_table(Package *p, Pivot *table) {
         }
         m->name = label(p, "name");
         m->field = index_of(xml, "fld", -1);
+        static const char *const types[] = {"sum",     "count", "countNums", "average",
+                                            "min",     "max",   "product",   "stdDev",
+                                            "stdDevp", "var",   "varp"};
+        const char *type = xml_get(xml, XML_NONE, "subtotal");
+        while (type && m->subtotal < UNKNOWN && strcmp(type, types[m->subtotal])) {
+          m->subtotal++;
+        }
+        const char *show = xml_get(xml, XML_NONE, "showDataAs");
+        table->partial |= (show && strcmp(show, "normal")) || m->subtotal == UNKNOWN;
         if (m->field < 0 || m->field >= table->fields.count) {
           return false;
         }
@@ -341,6 +342,9 @@ static bool read_table(Package *p, Pivot *table) {
                       table->area.right - table->area.left + 1))) {
     table->partial = true;
   }
+  table->partial |=
+      (table->rows.measures && table->columns.measures) ||
+      (table->measures.count > 1 && !table->rows.measures && !table->columns.measures);
   return located && !xml->problem && table->measures.count && table->rows.offset >= 0 &&
          table->columns.offset >= 0;
 }
@@ -400,6 +404,11 @@ static bool import_pivot(Package *p, Pivot *table, const char *path) {
   return true;
 }
 
+void pivot_warning(Workbook *book, Sheet *sheet) {
+  sheet->incomplete_pivots = true;
+  book->xlsx_omissions |= OMIT_PIVOT;
+}
+
 void xlsx_read_pivots(Package *p, Sheet *sheet, const Relations *relations) {
   for (int i = 0; i < relations->count && !p->book->failed; i++) {
     const Relation *r = &relations->items[i];
@@ -414,8 +423,7 @@ void xlsx_read_pivots(Package *p, Sheet *sheet, const Relations *relations) {
         continue;
       }
     }
-    sheet->incomplete_pivots = true;
-    p->book->xlsx_omissions |= OMIT_PIVOT;
+    pivot_warning(p->book, sheet);
   }
 }
 
@@ -431,7 +439,17 @@ void put_pivots(XmlText *out, const Sheet *sheet) {
   for (const Pivot *t = sheet->pivots; t; t = t->next) {
     xml_put(out, "<zp:pivot ref=\"");
     put_area(out, &t->area);
-    xml_put(out, "\"><zp:cache>");
+    xml_put(out, "\"");
+    if (t->partial) {
+      xml_put_attribute(out, "partial", "1");
+    }
+    if (t->moved) {
+      xml_put_attribute(out, "sheet", t->sheet ? t->sheet : "");
+      xml_put(out, " source=\"");
+      put_area(out, &t->source);
+      xml_put(out, "\"");
+    }
+    xml_put(out, "><zp:cache>");
     xml_put_text(out, t->cache, strlen(t->cache));
     xml_put(out, "</zp:cache><zp:definition>");
     xml_put_text(out, t->definition, strlen(t->definition));
@@ -451,6 +469,15 @@ static bool saved_pivot(Package *p, Pivot *t, XmlReader *outer) {
   int depth = outer->depth;
   if (!read_area(xml_get(outer, XML_NONE, "ref"), &area)) {
     return false;
+  }
+  t->partial = xml_true(xml_get(outer, XML_NONE, "partial"), false);
+  WorkbookArea source;
+  const char *sheet = xml_get(outer, XML_NONE, "sheet");
+  if (sheet) {
+    if (!read_area(xml_get(outer, XML_NONE, "source"), &source)) {
+      return false;
+    }
+    sheet = workbook_text(p->book, sheet, strlen(sheet));
   }
   while (xml_child(outer, depth)) {
     const char **part = xml_is(outer, PIVOT_XML, "cache")        ? &t->cache
@@ -475,6 +502,14 @@ static bool saved_pivot(Package *p, Pivot *t, XmlReader *outer) {
     return false;
   }
   t->area = area;
+  if (sheet) {
+    t->moved = true;
+    t->partial |= !*sheet ||
+                  source.right - source.left != t->source.right - t->source.left ||
+                  source.bottom - source.top != t->source.bottom - t->source.top;
+    t->source = source;
+    t->sheet = sheet;
+  }
   t->partial |= (t->records_id != NULL) != (t->records != NULL);
   return true;
 }
@@ -482,8 +517,7 @@ static bool saved_pivot(Package *p, Pivot *t, XmlReader *outer) {
 void read_pivots(Loader *loader, Sheet *sheet, XmlReader *xml) {
   Workbook *book = loader->book;
   if (sheet->pivots) {
-    sheet->incomplete_pivots = true;
-    book->xlsx_omissions |= OMIT_PIVOT;
+    pivot_warning(book, sheet);
     return;
   }
   sheet->incomplete_pivots |= xml_true(xml_get(xml, XML_NONE, "partial"), false);
@@ -671,35 +705,66 @@ bool workbook_pivot(void *state, const FormulaArea *table, const Value *measure,
   return true;
 }
 
-/* A whole-table move keeps the cached layout. Cutting through the result
- * invalidates that table's field-to-cell mapping, including on sheet copies. */
-void workbook_shift_pivots(Workbook *book, Sheet *sheet, const FormulaEdit *edit) {
+/* Whole-table moves keep the layout. Never redirect a deleted source to a
+ * newly created sheet with the same name. Undo states share the old list. */
+static bool move_area(WorkbookArea *area, const FormulaEdit *edit) {
+  int32_t *start = edit->rows ? &area->top : &area->left;
+  int32_t *end = edit->rows ? &area->bottom : &area->right;
+  if (edit->start > *end) {
+    return true;
+  }
+  if (edit->start > *start || (edit->count < 0 && edit->start - edit->count > *start)) {
+    return false;
+  }
+  *start += edit->count;
+  *end += edit->count;
+  return *end < (edit->rows ? WORKBOOK_ROWS : WORKBOOK_COLUMNS);
+}
+
+void workbook_follow_pivots(Workbook *book, int32_t at, const char *old,
+                            const char *name, const FormulaEdit *edit) {
+  Sheet *sheet = book->sheets[at];
+  if (!sheet->pivots || book->failed) {
+    return;
+  }
+  bool result = edit && same_text(old, sheet->name);
+  bool change = result;
+  for (const Pivot *p = sheet->pivots; p && !change; p = p->next) {
+    change =
+        p->sheet && !formula_compare_text(old, strlen(old), p->sheet, strlen(p->sheet));
+  }
+  if (!change || !(sheet = workbook_edit(book, at))) {
+    return;
+  }
   const Pivot *head = NULL;
   const Pivot **tail = &head;
   for (const Pivot *p = sheet->pivots; p; p = p->next) {
-    WorkbookArea a = p->area;
-    int32_t *start = edit->rows ? &a.top : &a.left,
-            *end = edit->rows ? &a.bottom : &a.right;
-    if (edit->start <= *end) {
-      if (edit->start > *start ||
-          (edit->count < 0 && edit->start - edit->count > *start)) {
-        continue;
-      }
-      *start += edit->count;
-      *end += edit->count;
-      if (*end >= (edit->rows ? WORKBOOK_ROWS : WORKBOOK_COLUMNS)) {
-        continue;
-      }
+    bool source =
+        p->sheet && !formula_compare_text(old, strlen(old), p->sheet, strlen(p->sheet));
+    WorkbookArea area = p->area;
+    if (result && !move_area(&area, edit)) {
+      pivot_warning(book, sheet);
+      continue;
     }
     Pivot *copy = storage(book, sizeof *copy);
     if (!copy) {
       return;
     }
     *copy = *p;
-    copy->area = a;
-    copy->next = NULL;
+    copy->area = area;
+    if (source) {
+      copy->moved = true;
+      copy->sheet = name;
+      if (!name || (edit && !move_area(&copy->source, edit))) {
+        pivot_warning(book, sheet);
+        copy->partial = true;
+        copy->sheet = NULL;
+        copy->source = p->source;
+      }
+    }
     *tail = copy;
     tail = &copy->next;
   }
+  *tail = NULL;
   sheet->pivots = head;
 }

@@ -29,6 +29,43 @@ function verify(bytes: Uint8Array, results: string[], grouped: boolean, warning:
     before.release();
     check("restored", book.cellValue(0, grouped ? 5 : 4, 15), 20);
   }
+  const source = grouped ? 7 : 19;
+  const expected = grouped ? 60 : 100;
+  const beforeSource = book.snapshot()!;
+  check("edit source", book.setCell(0, 2, source, "37"), true);
+  check("detail", book.cellValue(0, grouped ? 4 : 1, grouped ? 1 : 2), warning ? 20 : 37);
+  check("grand total", book.cellValue(0, 0, 15), warning ? expected : expected + 17);
+  check("undo source", book.restore(beforeSource), true);
+  beforeSource.release();
+  check("original total", book.cellValue(0, 0, 15), expected);
+  check("original source", book.cellValue(0, 2, source), 20);
+  if (!warning) {
+    const beforeArray = book.snapshot()!;
+    check("source array", book.setArray(0, 1, source, 2, source, "={12;23}"), true);
+    check("array total", book.cellValue(0, 0, 15), expected + 5);
+    check("undo array", book.restore(beforeArray), true);
+    beforeArray.release();
+    const beforeItem = book.snapshot()!;
+    check("new item", book.setCell(0, 2, grouped ? 5 : 17, "West"), true);
+    check("unavailable layout", book.importOmissions().join(","), "pivotTable");
+    check("intact total", book.cellValue(0, 0, 15), expected);
+    check("undo new item", book.restore(beforeItem), true);
+    beforeItem.release();
+    check("restored warnings", book.importOmissions().join(","), "");
+  }
+  let amount = 20;
+  for (const format of ["ods", "gnumeric"]) {
+    amount += 9;
+    check("change source", book.setCell(0, 2, source, String(amount)), true);
+    const saved = book.fileBytes("edited." + format)!;
+    book.free();
+    book = openWorkbook(saved, "edited." + format);
+    check("saved input", book.cellValue(0, 2, source), amount);
+    check("saved total", book.cellValue(0, 0, 15), warning ? expected : expected + amount - 20);
+    check("saved lookup", book.cellValue(0, grouped ? 5 : 4, 15), warning ? 20 : amount);
+    check("isolation", book.cellValue(0, grouped ? 1 : 5, 15), grouped ? 3 : 1000);
+    check("saved warnings", book.importOmissions().join(","), warning);
+  }
   book.free();
 }
 '''

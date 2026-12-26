@@ -89,5 +89,41 @@ def check_report(folder, steps):
     text = f'open {path.name}\n' + checks
     for fmt in ('gnumeric', 'ods', 'gnumeric'):
         text += f'save {fmt}\n' + checks + 'set B5\t26\nP6\t26\nundo\nP6\t20\n'
+    text += """set H3	37
+B5	37
+B6	47
+B9	77
+P6	37
+P1	77
+P2	3
+P4	47
+P7	77
+P8	#REF!
+set H5	999
+P1	77
+set I3	Retail
+P1	40
+P2	2
+P4	10
+P6	#REF!
+undo
+save ods
+P1	77
+set H3\t
+P1	40
+P2	2
+undo
+set G3	2026-01-20
+B4	47
+C4	2
+P6	#REF!
+P1	77
+save gnumeric
+P1	77
+set H2	15
+B4	52
+P1	82
+P2	3
+"""
     script.write_text(text)
     subprocess.run([steps, script], check=True)

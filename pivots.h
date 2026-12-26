@@ -1,0 +1,75 @@
+#ifndef ZIRAN_SPREADSHEET_PIVOTS_H
+#define ZIRAN_SPREADSHEET_PIVOTS_H
+
+#include "store.h"
+
+/* ECMA-376 part 1, 18.10. Pivot results are already materialized in the
+ * worksheet. Axis entries index pivot items, which in turn index the cache's
+ * shared values. Never infer a pivot or an item from cell captions. */
+typedef struct {
+  void *data;
+  int count;
+} List;
+
+typedef struct {
+  const char *name, *caption;
+  List values, items;
+  bool page, months, dimension;
+  int selection;
+} Field;
+
+typedef enum {
+  SUM,
+  COUNT,
+  COUNT_NUMBERS,
+  AVERAGE,
+  MINIMUM,
+  MAXIMUM,
+  PRODUCT,
+  STD_DEV,
+  STD_DEV_P,
+  VARIANCE,
+  VARIANCE_P,
+  UNKNOWN
+} Aggregate;
+
+typedef struct {
+  const char *name;
+  int field;
+  Aggregate subtotal;
+} Measure;
+
+typedef struct {
+  int index;
+  const char *caption;
+  bool hidden;
+} Item;
+
+typedef struct {
+  List indices;
+  int measure;
+  bool grand, subtotal, skip;
+} Entry;
+
+typedef struct {
+  List fields, entries;
+  int offset;
+  bool measures;
+} Axis;
+
+typedef struct Pivot {
+  const struct Pivot *next;
+  WorkbookArea area, source;
+  const char *sheet;
+  List fields, measures;
+  Axis rows, columns;
+  const char *definition, *cache, *records, *records_id;
+  int64_t record_count;
+  bool partial, moved;
+} Pivot;
+
+#define AT(list, type, i) (((type *)(list).data)[i])
+
+void pivot_warning(Workbook *book, Sheet *sheet);
+
+#endif
