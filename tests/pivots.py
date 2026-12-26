@@ -130,6 +130,24 @@ def verify_parts(tool, path, fmt):
     return saved
 
 
+def check_damaged(tool, steps, saved):
+    # Corrupt only the first definition in save order. The second must remain
+    # usable without guessing a new layout from the damaged table's cells.
+    xml = gzip.decompress(saved.read_bytes())
+    for before, after in [(b'ref="F1:I4"', b'ref="F1:I3"'),
+                          (b'&lt;field x="0"', b'&lt;field x="999"'),
+                          (b'&lt;pivotTableDefinition ', b'&lt;other ')]:
+        changed = xml.replace(before, after, 1)
+        assert changed != xml
+        damaged = saved.with_name('damaged.gnumeric')
+        damaged.write_bytes(gzip.compress(changed))
+        assert subprocess.check_output([tool, damaged, '--omissions']) == b'pivotTable\n'
+        script = damaged.with_suffix('.txt')
+        script.write_text(f'open {damaged.name}\nP6\t#REF!\nP1\t100\nsave ods\n'
+                          'P6\t#REF!\nset D4\t130\nP1\t130\n')
+        subprocess.run([steps, script], check=True)
+
+
 def check(tool, steps):
     with tempfile.TemporaryDirectory() as directory:
         for reverse in (False, True):
@@ -201,6 +219,7 @@ Copy!P1	100
             for row, (args, expected) in enumerate(CASES):
                 assert results.get(row) == expected, (path.name, args, results.get(row), expected)
 
+        check_damaged(tool, steps, path.with_suffix('.gnumeric'))
         check_report(pathlib.Path(directory), steps)
         for problem in ('missing', 'short', 'external'):
             path = pathlib.Path(directory) / f'{problem}.xlsx'

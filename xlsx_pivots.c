@@ -261,6 +261,23 @@ static bool read_axis(Package *p, Axis *axis, bool fields) {
   return true;
 }
 
+/* Validate references against actual elements, never the XML count hints.
+ * Keep incomplete XML available for export even when a lookup cannot use it. */
+static bool complete_axis(const Pivot *table, const Axis *axis, int extent) {
+  if (axis->offset < 0 || axis->offset >= extent ||
+      axis->entries.count > extent - axis->offset ||
+      (axis->fields.count && !axis->entries.count)) {
+    return false;
+  }
+  for (int i = 0; i < axis->fields.count; i++) {
+    int f = AT(axis->fields, int, i);
+    if (f != -2 && (f < 0 || f >= table->fields.count)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 static bool read_table(Package *p, Pivot *table) {
   XmlReader *xml = p->xml;
   if (!xml_is(xml, MAIN, "pivotTableDefinition")) {
@@ -318,8 +335,10 @@ static bool read_table(Package *p, Pivot *table) {
       }
     }
   }
-  if (located && (table->rows.offset > table->area.bottom - table->area.top ||
-                  table->columns.offset > table->area.right - table->area.left)) {
+  if (located &&
+      (!complete_axis(table, &table->rows, table->area.bottom - table->area.top + 1) ||
+       !complete_axis(table, &table->columns,
+                      table->area.right - table->area.left + 1))) {
     table->partial = true;
   }
   return located && !xml->problem && table->measures.count && table->rows.offset >= 0 &&
