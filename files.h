@@ -354,6 +354,8 @@ void drawings_finish(Workbook *book, Sheet *sheet, Drawings *drawings);
 void gnumeric_put_marks(XmlText *marks, const WorkbookLook *look, unsigned changes,
                         size_t start, size_t end);
 
+unsigned char *workbook_write_xlsx(Workbook *book, size_t *length);
+bool xlsx_reproducible(Workbook *book, const unsigned char *bytes, size_t length);
 bool workbook_read_xlsx(Loader *loader, Package *package);
 bool workbook_read_ods(Loader *loader, Package *package);
 /* Text as a formula has it: in quotation marks, with those inside doubled. */

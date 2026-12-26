@@ -332,7 +332,7 @@ void workbook_chart_values(Workbook *book, int32_t sheet, const char *formula,
 
 /* ------------------------------------------------------------------------ files */
 
-typedef enum { WORKBOOK_GNUMERIC, WORKBOOK_ODS } WorkbookFormat;
+typedef enum { WORKBOOK_GNUMERIC, WORKBOOK_ODS, WORKBOOK_XLSX } WorkbookFormat;
 
 /* Reads a .gnumeric, .ods or .xlsx file, told apart by its content. NULL when it is
  * damaged or none of them, with the reason in PROBLEM. */
@@ -345,7 +345,7 @@ void workbook_start(Workbook *book);
 char *workbook_decode_text(const unsigned char *bytes, size_t length, size_t *size);
 /* What stands between the columns of a text: a comma, a semicolon or a tab. */
 char workbook_find_separator(const char *text, size_t length);
-/* The bytes of a file for the caller to free, or NULL without memory. */
+/* The bytes of a file for the caller to free, or NULL on failure or unsafe conversion. */
 unsigned char *workbook_save(Workbook *book, WorkbookFormat format, size_t *length);
 
 /* ------------------------------------------------------- copies and undo steps */

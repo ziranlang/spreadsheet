@@ -283,6 +283,7 @@ struct Workbook {
   /* Counts the changes of cells, for formulas nobody knows the inputs of. */
   uint32_t edits;
   uint32_t xlsx_omissions;
+  bool xlsx_source, xlsx_blocked;
   bool from_1904;
   bool iterate;
   int32_t iterations;

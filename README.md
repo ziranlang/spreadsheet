@@ -7,8 +7,17 @@ undo and files. Formulas come from `ziran/formula`, which follows OpenFormula.
 - `openWorkbook(bytes, name?)` opens `.gnumeric`, `.xlsx`, `.ods` and CSV files. The name
   decides about CSV (`.csv`, `.tsv`, `.tab` and `.txt`), everything else shows in the
   bytes. A file that can't be read throws an `Error` that says why.
-- `fileBytes(name)` returns the document as a `.gnumeric`, `.ods` or `.csv` file, or
-  `null` for any other name. CSV holds the first sheet.
+- `fileBytes(name)` returns the document as a `.gnumeric`, `.ods`, `.xlsx` or `.csv` file.
+  CSV holds the first sheet. A `null` result means the writer cannot safely
+  encode the document. Leave the destination untouched in that case.
+- XLSX supports plain sheets, visibility, merges, numbers, text, booleans,
+  errors and ordinary A1 formulas. Readers recalculate formulas on open.
+  Styles, arrays, names, drawings, pivot tables and other unrepresented
+  content prevent export. For an imported XLSX the complete original ZIP
+  must also match the writer’s reconstruction byte for byte before edits.
+  This deliberately rejects foreign layouts and repacked files, even if
+  their visible cells look identical. Run `python3 tests/xlsx_write.py`
+  with openpyxl to check the output independently.
 
 ```ts
 import { createWorkbook } from "ziran/spreadsheet/workbook";

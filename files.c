@@ -353,9 +353,9 @@ static bool read_file(Loader *loader, const unsigned char *bytes, size_t length)
     bool good = package_start(&package, loader, bytes, length);
     if (good) {
       loader->problem = "The file is not a workbook";
-      good = package_has(&package, "content.xml")
-                 ? workbook_read_ods(loader, &package)
-                 : workbook_read_xlsx(loader, &package);
+      loader->book->xlsx_source = !package_has(&package, "content.xml");
+      good = loader->book->xlsx_source ? workbook_read_xlsx(loader, &package)
+                                      : workbook_read_ods(loader, &package);
     }
     package_finish(&package);
     return good;
@@ -405,6 +405,7 @@ Workbook *workbook_open(const WorkbookHost *host, const unsigned char *bytes,
       book = NULL;
     } else {
       workbook_start(book);
+      if (book->xlsx_source) book->xlsx_blocked = !xlsx_reproducible(book, bytes, length);
     }
   }
   if (problem) {
@@ -418,6 +419,8 @@ Workbook *workbook_open(const WorkbookHost *host, const unsigned char *bytes,
 unsigned char *workbook_save(Workbook *book, WorkbookFormat format, size_t *length) {
   XmlText text = {NULL, 0, 0, false};
   unsigned char *bytes = NULL;
+  *length = 0;
+  if (format == WORKBOOK_XLSX) return workbook_write_xlsx(book, length);
   if (format == WORKBOOK_ODS) {
     workbook_write_ods(book, &bytes, length);
   } else if (workbook_write_gnumeric(book, &text)) {

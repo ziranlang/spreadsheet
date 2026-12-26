@@ -99,6 +99,17 @@ static uint32_t character(const unsigned char *bytes, size_t length, size_t *at)
   return code >= least[more] ? code : 0;
 }
 
+/* Validate before writing a field limited in UTF-16 code units. */
+bool xml_fits(const char *text, size_t length, size_t units) {
+  for (size_t at = 0; at < length;) {
+    uint32_t code = character((const unsigned char *)text, length, &at);
+    size_t need = code > 0xffff ? 2 : 1;
+    if (!allowed(code) || units < need) return false;
+    units -= need;
+  }
+  return true;
+}
+
 /* Line breaks and tabs turn into spaces in attributes unless they are escaped. */
 static void put_escaped(XmlText *out, const char *text, size_t length, bool attribute) {
   const unsigned char *bytes = (const unsigned char *)text;

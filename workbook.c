@@ -993,7 +993,8 @@ static zx_value file_bytes(zx_value self, zx_value arguments) {
   Workbook *book = book_of(self);
   char *name = text_of(argument(arguments, 0));
   bool ods = ends_with(name, ".ods"), table = ends_with(name, ".csv");
-  bool known = ods || table || ends_with(name, ".gnumeric");
+  bool excel = ends_with(name, ".xlsx");
+  bool known = excel || ods || table || ends_with(name, ".gnumeric");
   size_t length = 0;
   unsigned char *bytes = NULL;
   free(name);
@@ -1005,7 +1006,7 @@ static zx_value file_bytes(zx_value self, zx_value arguments) {
     bytes = (unsigned char *)zxv_utf8(zxv_concat(text, zxv_string("\n")));
     length = bytes ? strlen((char *)bytes) : 0;
   } else {
-    bytes = workbook_save(book, ods ? WORKBOOK_ODS : WORKBOOK_GNUMERIC, &length);
+    bytes = workbook_save(book, excel ? WORKBOOK_XLSX : ods ? WORKBOOK_ODS : WORKBOOK_GNUMERIC, &length);
   }
   if (!bytes) {
     return zxv_null();
@@ -1205,6 +1206,7 @@ static void zx_module_init(void) {
   zxv_load("./shapes.c");
   zxv_load("./xlsx_tables.c");
   zxv_load("./xlsx.c");
+  zxv_load("./xlsx_write.c");
   zxv_load("./filters.c");
   zxv_load("./visuals.c");
   zxv_load("./xlsx_pivots.c");
