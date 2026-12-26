@@ -268,22 +268,27 @@ static bool toggled(const Package *package) {
 }
 
 /* 18.8.22 */
-static void read_font(Reader *reader, WorkbookLook *look) {
+static unsigned read_font(Reader *reader, WorkbookLook *look) {
+  unsigned specified = 0;
   const Package *package = reader->package;
   int depth = package->xml->depth;
   while (xml_child(package->xml, depth)) {
     const char *value = attribute(package, "val");
     if (named(package, "name") && value && *value) {
       look->font = workbook_text(reader->book, value, strlen(value));
+      specified |= CHANGE_FONT;
     } else if (named(package, "sz")) {
       double size = xml_number(value, look->size);
       look->size = size >= 1 && size <= 1000 ? size : look->size;
     } else if (named(package, "b")) {
       look->bold = toggled(package);
+      specified |= CHANGE_BOLD;
     } else if (named(package, "i")) {
       look->italic = toggled(package);
+      specified |= CHANGE_ITALIC;
     } else if (named(package, "strike")) {
       look->strike = toggled(package);
+      specified |= CHANGE_STRIKE;
     } else if (named(package, "u")) {
       static const char *const words[] = {"none", "single", "double",
                                           "singleAccounting", "doubleAccounting"};
@@ -301,6 +306,7 @@ static void read_font(Reader *reader, WorkbookLook *look) {
       look->has_ink = color != 0 && color != 0x000000ff;
     }
   }
+  return specified;
 }
 
 /* The numbers that .gnumeric files give the patterns of 18.18.55. */
@@ -352,7 +358,7 @@ static void read_fill(Reader *reader, WorkbookLook *look, bool condition) {
 }
 
 /* 18.8.4 */
-static void read_border(Reader *reader, WorkbookLook *look) {
+static void read_border(Reader *reader, WorkbookLook *look, TableFormat *table) {
   static const struct {
     const char *name;
     int side, other;
@@ -386,6 +392,9 @@ static void read_border(Reader *reader, WorkbookLook *look) {
   while (xml_child(package->xml, depth)) {
     const char *style = attribute(package, "style");
     WorkbookBorder border = {0, 0x000000ff};
+    bool horizontal = named(package, "horizontal");
+    bool vertical = named(package, "vertical");
+    bool clear = style && !strcmp(style, "none");
     int side = -1, other = -1, inner = package->xml->depth;
     for (size_t at = 0; at < sizeof sides / sizeof *sides; at++) {
       if (named(package, sides[at].name)) {
@@ -399,6 +408,18 @@ static void read_border(Reader *reader, WorkbookLook *look) {
     while (xml_child(package->xml, inner)) {
       if (named(package, "color")) {
         border.color = xlsx_color(package, reader->looks, border.color);
+      }
+    }
+    if (table) {
+      if (horizontal) {
+        table->horizontal = border;
+      }
+      if (vertical) {
+        table->vertical = border;
+      }
+      int edge = horizontal ? WORKBOOK_BORDERS : vertical ? WORKBOOK_BORDERS + 1 : side;
+      if (clear && edge >= 0) {
+        table->cleared_edges |= 1u << edge;
       }
     }
     if (side >= 0 && border.style && (other < 0 || up)) {
@@ -520,6 +541,7 @@ static void read_overlay(Reader *reader) {
   WorkbookLook look = reader->book->plain;
   XmlText start = {NULL, 0, 0, false};
   unsigned changes = 0;
+  TableFormat table = {0};
   int depth = package->xml->depth;
   while (xml_child(package->xml, depth)) {
     if (named(package, "font")) {
@@ -528,7 +550,7 @@ static void read_overlay(Reader *reader) {
       look.underline = 9;
       look.script = 9;
       look.size = -1;
-      read_font(reader, &look);
+      table.changes = read_font(reader, &look);
       changes |= (look.ink ? CHANGE_INK : 0) | (look.size > 0 ? CHANGE_SIZE : 0) |
                  (look.bold ? CHANGE_BOLD : 0) | (look.italic ? CHANGE_ITALIC : 0) |
                  (look.underline != 9 ? CHANGE_UNDERLINE : 0) |
@@ -538,7 +560,7 @@ static void read_overlay(Reader *reader) {
       read_fill(reader, &look, true);
       changes |= CHANGE_FILL;
     } else if (named(package, "border")) {
-      read_border(reader, &look);
+      read_border(reader, &look, &table);
       changes |= CHANGE_BORDERS;
     } else if (named(package, "numFmt")) {
       const char *code = attribute(package, "formatCode");
@@ -560,6 +582,16 @@ static void read_overlay(Reader *reader) {
       return;
     }
     looks->filters = filters;
+    void *formats = looks->formats;
+    if (!workbook_grow(reader->book, &formats, &looks->format_room,
+                       looks->overlay_count, sizeof *looks->formats)) {
+      xml_free(&start);
+      return;
+    }
+    looks->formats = formats;
+    table.look = look;
+    table.changes |= changes;
+    looks->formats[looks->overlay_count] = table;
     looks->filters[looks->overlay_count] = (struct FilterColors){
         changes & CHANGE_FILL ? look.fill : 0, changes & CHANGE_INK ? look.ink : 0};
     looks->overlays[looks->overlay_count++] =
@@ -623,6 +655,10 @@ bool xlsx_read_looks(Package *package, const char *theme, const char *styles,
   if (package_open(package, styles, xlsx_spaces)) {
     XmlReader *xml = package->xml;
     while (xml_child(xml, 1)) {
+      if (named(package, "tableStyles")) {
+        xlsx_read_table_styles(package, looks);
+        continue;
+      }
       const char *list = named(package, "numFmts")   ? "numFmt"
                          : named(package, "fonts")   ? "font"
                          : named(package, "fills")   ? "fill"
@@ -657,7 +693,7 @@ bool xlsx_read_looks(Package *package, const char *theme, const char *styles,
         } else {
           part = add_part(&reader, &reader.borders);
           if (part) {
-            read_border(&reader, part);
+            read_border(&reader, part, NULL);
           }
         }
       }
@@ -674,4 +710,5 @@ void xlsx_free_looks(XlsxLooks *looks) {
   free(looks->looks);
   free(looks->overlays);
   free(looks->filters);
+  free(looks->formats);
 }

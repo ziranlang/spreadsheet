@@ -1409,7 +1409,7 @@ static bool read_all(Input *in, const char *main) {
       if (strcmp(link->type, "table")) continue;
       book->xlsx_omissions |= OMIT_TABLE;
       if (!link->external && package_open(in->package, link->target, xlsx_spaces))
-        xlsx_read_table(in->package, book->sheets[at], in->looks.theme);
+        xlsx_read_table(in->package, book->sheets[at], &in->looks);
     }
   }
   /* Names of the whole document first, then those of each sheet. */

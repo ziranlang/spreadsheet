@@ -20,7 +20,11 @@ enum {
 
 extern const XmlSpace xlsx_spaces[];
 typedef struct XlsxTable XlsxTable;
-void xlsx_read_table(Package *package, Sheet *sheet, const uint32_t *theme);
+typedef struct {
+  WorkbookLook look;
+  unsigned changes, cleared_edges;
+  WorkbookBorder horizontal, vertical;
+} TableFormat;
 uint32_t xlsx_tinted(uint32_t color, double tint);
 
 enum {
@@ -64,10 +68,15 @@ typedef struct {
   struct FilterColors { uint32_t fill, ink; } *filters;
   int32_t filter_room;
   int32_t overlay_count, overlay_room;
+  struct TableStyle *table_styles;
+  TableFormat *formats;
+  int32_t format_room;
   uint32_t theme[12];
   uint32_t palette[64];
 } XlsxLooks;
 
+void xlsx_read_table(Package *package, Sheet *sheet, const XlsxLooks *looks);
+void xlsx_read_table_styles(Package *package, XlsxLooks *looks);
 const char *xlsx_icon_set(const char *set);
 bool xlsx_visual(Package *package, XlsxLooks *looks, Sheet *sheet, const char *areas, const char *type, int64_t order);
 bool xlsx_read_looks(Package *package, const char *theme, const char *styles,

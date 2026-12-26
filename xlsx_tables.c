@@ -11,6 +11,7 @@ struct XlsxTable {
   int headers, totals;
   const char **columns;
   const char *style;
+  const struct TableStyle *custom;
   uint32_t accent;
   bool first, last, rows, cols;
 };
@@ -43,16 +44,200 @@ static int style_index(const char *name) {
   return -1;
 }
 
-static void read_table(Loader *, Sheet *, XmlReader *, const uint32_t *);
+/* ECMA-376 18.8.40/41. Apply by region precedence, independent of XML order.
+ * Differential formats only replace properties explicitly present. */
+enum {
+  WHOLE,
+  COL1,
+  COL2,
+  ROW1,
+  ROW2,
+  LAST,
+  FIRST,
+  HEADER_ROW,
+  TOTAL_ROW,
+  FIRST_HEADER,
+  LAST_HEADER,
+  FIRST_TOTAL,
+  LAST_TOTAL,
+  REGION_COUNT
+};
 
-void xlsx_read_table(Package *p, Sheet *sheet, const uint32_t *theme) {
-  if (xml_is(p->xml, MAIN, "table")) {
-    read_table(p->loader, sheet, p->xml, theme);
+static const char *const region_names[] = {
+    "wholeTable",      "firstColumnStripe", "secondColumnStripe", "firstRowStripe",
+    "secondRowStripe", "lastColumn",        "firstColumn",        "headerRow",
+    "totalRow",        "firstHeaderCell",   "lastHeaderCell",     "firstTotalCell",
+    "lastTotalCell"};
+
+typedef struct {
+  int size;
+  const TableFormat *format;
+} Region;
+
+typedef struct TableStyle {
+  struct TableStyle *next;
+  const char *name;
+  Region regions[REGION_COUNT];
+} TableStyle;
+
+static void *table_data(Loader *loader, size_t bytes) {
+  if (!loader_room(loader, bytes)) {
+    return NULL;
+  }
+  void *data = formula_allocate(&loader->book->table_storage, bytes);
+  if (data) {
+    memset(data, 0, bytes);
+  } else {
+    loader->book->failed = true;
+  }
+  return data;
+}
+
+static WorkbookBorder inside_border(XmlReader *xml, const char *key,
+                                    const char *color) {
+  int64_t line = xml_integer(table_attr(xml, key), 0),
+          rgb = xml_integer(table_attr(xml, color), 0);
+  if (line < 1 || line > 13 || rgb < 0 || rgb > UINT32_MAX) {
+    return (WorkbookBorder){0};
+  }
+  return (WorkbookBorder){line, rgb};
+}
+
+/* Use the same differential style vocabulary in both writable formats. */
+static TableFormat *saved_format(Loader *loader, XmlReader *xml) {
+  const char *text = table_attr(xml, "style");
+  if (!text) {
+    return NULL;
+  }
+  TableFormat *f = table_data(loader, sizeof *f);
+  if (!f) {
+    return NULL;
+  }
+  f->cleared_edges = xml_integer(table_attr(xml, "clearedEdges"), 0) & 255;
+  f->horizontal = inside_border(xml, "horizontal", "horizontalColor");
+  f->vertical = inside_border(xml, "vertical", "verticalColor");
+  XmlReader *reader = workbook_obtain(loader->book, sizeof *reader);
+  if (!reader) {
+    return NULL;
+  }
+  XmlText store = {0};
+  gnumeric_open(reader, &store, text);
+  if (xml_child(reader, 1) && xml_is(reader, GNUMERIC, "Style")) {
+    f->look = loader->book->plain;
+    f->changes = gnumeric_read_changes(loader->book, reader, &f->look);
+    if (f->horizontal.style || f->vertical.style || f->cleared_edges) {
+      f->changes |= CHANGE_BORDERS;
+    }
+  }
+  if (reader->problem || store.failed) {
+    f = NULL;
+  }
+  xml_finish(reader);
+  free(reader);
+  xml_free(&store);
+  return f;
+}
+
+static TableStyle *read_style(Loader *loader, XmlReader *xml, const XlsxLooks *looks) {
+  int depth = xml->depth, space = xml->space;
+  const char *name = table_attr(xml, "name");
+  if (!name || !*name || !xml_true(table_attr(xml, "table"), true)) {
+    return NULL;
+  }
+  TableStyle *style = table_data(loader, sizeof *style);
+  if (!style) {
+    return NULL;
+  }
+  style->name = workbook_text(loader->book, name, strlen(name));
+  while (!loader->book->failed && xml_child(xml, depth)) {
+    if (!xml_is(xml, space, "tableStyleElement")) {
+      continue;
+    }
+    const char *type = table_attr(xml, "type");
+    if (!type) {
+      continue;
+    }
+    int i = 0;
+    while (i < REGION_COUNT && strcmp(type, region_names[i])) {
+      i++;
+    }
+    if (i == REGION_COUNT) {
+      continue;
+    }
+    int64_t size = xml_integer(table_attr(xml, "size"), 1);
+    Region *region = &style->regions[i];
+    region->size = size > 0 && size <= WORKBOOK_ROWS ? size : 1;
+    if (!looks) {
+      region->format = saved_format(loader, xml);
+    } else {
+      int64_t id = xml_integer(table_attr(xml, "dxfId"), -1);
+      if (id >= 0 && id < looks->overlay_count) {
+        TableFormat *f = table_data(loader, sizeof *f);
+        if (f) {
+          *f = looks->formats[id];
+        }
+        region->format = f;
+      }
+    }
+  }
+  return style;
+}
+
+void xlsx_read_table_styles(Package *p, XlsxLooks *looks) {
+  int depth = p->xml->depth;
+  while (!p->book->failed && xml_child(p->xml, depth)) {
+    if (!xml_is(p->xml, MAIN, "tableStyle")) {
+      continue;
+    }
+    TableStyle *style = read_style(p->loader, p->xml, looks);
+    if (style) {
+      style->next = looks->table_styles;
+      looks->table_styles = style;
+    }
   }
 }
 
+static void put_style(XmlText *out, const TableStyle *style) {
+  xml_put(out, "<zt:tableStyle");
+  xml_put_attribute(out, "name", style->name);
+  xml_put(out, ">");
+  for (int i = 0; i < REGION_COUNT; i++) {
+    Region region = style->regions[i];
+    if (!region.size) {
+      continue;
+    }
+    xml_put(out, "<zt:tableStyleElement");
+    xml_put_attribute(out, "type", region_names[i]);
+    xml_put_integer(out, "size", region.size);
+    const TableFormat *f = region.format;
+    if (f) {
+      XmlText text = {0};
+      gnumeric_put_changes(&text, &f->look, f->changes);
+      if (!text.failed) {
+        xml_put_attribute(out, "style", text.text);
+      } else {
+        out->failed = true;
+      }
+      xml_free(&text);
+      if (f->cleared_edges) {
+        xml_put_integer(out, "clearedEdges", f->cleared_edges);
+      }
+      if (f->horizontal.style) {
+        xml_put_integer(out, "horizontal", f->horizontal.style);
+        xml_put_integer(out, "horizontalColor", f->horizontal.color);
+      }
+      if (f->vertical.style) {
+        xml_put_integer(out, "vertical", f->vertical.style);
+        xml_put_integer(out, "verticalColor", f->vertical.color);
+      }
+    }
+    xml_put(out, "/>");
+  }
+  xml_put(out, "</zt:tableStyle>");
+}
+
 static void read_table(Loader *loader, Sheet *sheet, XmlReader *xml,
-                       const uint32_t *theme) {
+                       const XlsxLooks *looks) {
   int depth = xml->depth, space = xml->space;
   Workbook *book = loader->book;
   WorkbookArea a;
@@ -86,6 +271,10 @@ static void read_table(Loader *loader, Sheet *sheet, XmlReader *xml,
     book->failed = true;
   }
   while (!book->failed && xml_child(xml, depth)) {
+    if (!looks && xml_is(xml, TABLE_XML, "tableStyle")) {
+      table->custom = read_style(loader, xml, NULL);
+      continue;
+    }
     if (xml_is(xml, space, "tableStyleInfo")) {
       const char *style = table_attr(xml, "name");
       if (!style) {
@@ -97,7 +286,7 @@ static void read_table(Loader *loader, Sheet *sheet, XmlReader *xml,
       table->rows = xml_true(table_attr(xml, "showRowStripes"), false);
       table->cols = xml_true(table_attr(xml, "showColumnStripes"), false);
       int64_t color = xml_integer(table_attr(xml, "accent"), 0);
-      if (!theme && color >= 0 && color <= 0xffffff) {
+      if (!looks && color >= 0 && color <= 0xffffff) {
         table->accent = color;
       }
       continue;
@@ -115,13 +304,28 @@ static void read_table(Loader *loader, Sheet *sheet, XmlReader *xml,
   }
   if (!book->failed && !xml->problem && n == width) {
     int index = style_index(table->style);
-    if (theme && index >= 0) {
-      table->accent = theme[index ? index + 3 : 0];
+    if (looks && table->style) {
+      for (TableStyle *s = looks->table_styles; s; s = s->next) {
+        if (!formula_compare_text(s->name, strlen(s->name), table->style,
+                                  strlen(table->style))) {
+          table->custom = s;
+          break;
+        }
+      }
+    }
+    if (looks && index >= 0) {
+      table->accent = looks->theme[index ? index + 3 : 0];
     }
     table->next = sheet->tables;
     sheet->tables = table;
     book->has_tables = true;
     return;
+  }
+}
+
+void xlsx_read_table(Package *p, Sheet *sheet, const XlsxLooks *looks) {
+  if (xml_is(p->xml, MAIN, "table")) {
+    read_table(p->loader, sheet, p->xml, looks);
   }
 }
 
@@ -501,6 +705,127 @@ bool workbook_grow_tables(Workbook *book, Sheet *sheet, const WorkbookArea *edit
   return false;
 }
 
+static void apply_region(WorkbookLook *look, const WorkbookLook *base,
+                         const WorkbookLook *plain, const TableFormat *f,
+                         WorkbookArea area, int row, int col) {
+  if (!f) {
+    return;
+  }
+  const WorkbookLook *d = &f->look;
+  unsigned changes = f->changes;
+  if ((changes & CHANGE_FILL) && !base->has_fill) {
+    look->has_fill = d->has_fill;
+    look->fill = d->fill;
+    look->pattern = d->pattern;
+    look->pattern_color = d->pattern_color;
+  }
+  if ((changes & CHANGE_INK) && !base->has_ink) {
+    look->has_ink = true;
+    look->ink = d->ink;
+  }
+  if ((changes & CHANGE_BOLD) && !base->bold) {
+    look->bold = d->bold;
+  }
+  if ((changes & CHANGE_ITALIC) && !base->italic) {
+    look->italic = d->italic;
+  }
+  if ((changes & CHANGE_STRIKE) && !base->strike) {
+    look->strike = d->strike;
+  }
+  if ((changes & CHANGE_UNDERLINE) && !base->underline) {
+    look->underline = d->underline;
+  }
+  if ((changes & CHANGE_SCRIPT) && !base->script) {
+    look->script = d->script;
+  }
+  if ((changes & CHANGE_SIZE) && base->size == plain->size) {
+    look->size = d->size;
+  }
+  if ((changes & CHANGE_FONT) && !strcmp(base->font, plain->font)) {
+    look->font = d->font;
+  }
+  if ((changes & CHANGE_FORMAT) && !strcmp(base->format, plain->format)) {
+    look->format = d->format;
+  }
+  if (!(changes & CHANGE_BORDERS)) {
+    return;
+  }
+  for (int side = 0; side < WORKBOOK_BORDERS; side++) {
+    if (base->borders[side].style) {
+      continue;
+    }
+    int edge = side;
+    WorkbookBorder line = d->borders[side];
+    if ((side == WORKBOOK_TOP && row > area.top) ||
+        (side == WORKBOOK_BOTTOM && row < area.bottom)) {
+      edge = WORKBOOK_BORDERS;
+      line = f->horizontal;
+    }
+    if ((side == WORKBOOK_LEFT && col > area.left) ||
+        (side == WORKBOOK_RIGHT && col < area.right)) {
+      edge = WORKBOOK_BORDERS + 1;
+      line = f->vertical;
+    }
+    if (line.style || (f->cleared_edges & (1u << edge))) {
+      look->borders[side] = line;
+    }
+  }
+}
+
+/* The stripe's own rectangle determines which edges get outside borders. */
+static int stripe_region(const Region *regions, int first, int at, int32_t *start,
+                         int32_t *end) {
+  int a = regions[first].size ? regions[first].size : 1;
+  int b = regions[first + 1].size ? regions[first + 1].size : 1;
+  int offset = (at - *start) % (a + b);
+  *start = at - offset + (offset < a ? 0 : a);
+  int last = *start + (offset < a ? a : b) - 1;
+  if (*end > last) {
+    *end = last;
+  }
+  return first + (offset >= a);
+}
+
+static void custom_look(Workbook *book, const XlsxTable *t, int row, int col,
+                        const WorkbookLook *base, WorkbookLook *look) {
+  const Region *regions = t->custom->regions;
+  WorkbookArea a = t->area, data = a;
+  data.top += t->headers;
+  data.bottom -= t->totals;
+  bool header = row<data.top, total = row> data.bottom;
+  apply_region(look, base, &book->plain, regions[WHOLE].format, a, row, col);
+  if (t->cols) {
+    WorkbookArea band = a;
+    int i = stripe_region(regions, COL1, col, &band.left, &band.right);
+    apply_region(look, base, &book->plain, regions[i].format, band, row, col);
+  }
+  if (t->rows && !header && !total) {
+    WorkbookArea band = data;
+    int i = stripe_region(regions, ROW1, row, &band.top, &band.bottom);
+    apply_region(look, base, &book->plain, regions[i].format, band, row, col);
+  }
+  WorkbookArea column = {a.top, col, a.bottom, col};
+  if (t->last && col == a.right) {
+    apply_region(look, base, &book->plain, regions[LAST].format, column, row, col);
+  }
+  if (t->first && col == a.left) {
+    apply_region(look, base, &book->plain, regions[FIRST].format, column, row, col);
+  }
+  if (header || total) {
+    WorkbookArea line = {row, a.left, row, a.right}, cell = {row, col, row, col};
+    apply_region(look, base, &book->plain,
+                 regions[header ? HEADER_ROW : TOTAL_ROW].format, line, row, col);
+    if (col == a.left) {
+      apply_region(look, base, &book->plain,
+                   regions[header ? FIRST_HEADER : FIRST_TOTAL].format, cell, row, col);
+    }
+    if (col == a.right) {
+      apply_region(look, base, &book->plain,
+                   regions[header ? LAST_HEADER : LAST_TOTAL].format, cell, row, col);
+    }
+  }
+}
+
 /* Keep table decoration separate from direct formatting. The same calculation
  * covers blank cells and newly added rows without expanding a large rectangle. */
 const WorkbookLook *workbook_table_look(Workbook *book, const Sheet *sheet, int row,
@@ -508,8 +833,14 @@ const WorkbookLook *workbook_table_look(Workbook *book, const Sheet *sheet, int 
   for (const XlsxTable *t = sheet->tables; t; t = t->next) {
     WorkbookArea a = t->area;
     if (row < a.top || row > a.bottom || col < a.left || col > a.right ||
-        style_index(t->style) < 0) {
+        (!t->custom && style_index(t->style) < 0)) {
       continue;
+    }
+    if (t->custom) {
+      WorkbookLook look = *base;
+      custom_look(book, t, row, col, base, &look);
+      const WorkbookLook *kept = workbook_keep_look(book, &look);
+      return kept ? kept : base;
     }
     bool header = t->headers && row == a.top, total = t->totals && row == a.bottom;
     bool light = strstr(t->style, "Light") != NULL,
@@ -532,6 +863,13 @@ const WorkbookLook *workbook_table_look(Workbook *book, const Sheet *sheet, int 
         look.has_ink = true;
         look.ink = 0xffffffff;
       }
+    }
+    WorkbookBorder rule = {2, (t->accent << 8) | 255};
+    if (header && !base->borders[WORKBOOK_BOTTOM].style) {
+      look.borders[WORKBOOK_BOTTOM] = rule;
+    }
+    if (total && !base->borders[WORKBOOK_TOP].style) {
+      look.borders[WORKBOOK_TOP] = rule;
     }
     if (header && light && !base->has_ink) {
       look.has_ink = true;
@@ -590,6 +928,9 @@ void put_tables(XmlText *out, const Workbook *book, const Sheet *sheet) {
       xml_put_integer(out, "showRowStripes", t->rows);
       xml_put_integer(out, "showColumnStripes", t->cols);
       xml_put(out, "/>");
+    }
+    if (t->custom) {
+      put_style(out, t->custom);
     }
     xml_put(out, "</zt:table>");
   }

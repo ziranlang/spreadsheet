@@ -46,6 +46,8 @@ static void check_metadata(Workbook *book) {
 
 static void check(Workbook *book) {
   assert(book);
+  assert(workbook_look(book, 1, 0, 1)->borders[WORKBOOK_BOTTOM].style == 2);
+  assert(workbook_look(book, 1, 3, 1)->borders[WORKBOOK_TOP].color == 0x4f81bdff);
   const char *expected[] = {"12",  "17",  "12",           "12", "51",
                             "100", "224", "Sales[Price]", "31", "3"};
   for (int i = 0; i < 10; i++) {
