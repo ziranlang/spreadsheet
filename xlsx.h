@@ -10,6 +10,20 @@ enum { MAIN = 1, OFFICE_RELATIONS, PACKAGE_RELATIONS, DRAWING, PLACES, CHART, CO
 
 extern const XmlSpace xlsx_spaces[];
 
+enum {
+  OMIT_COLOR_SCALE = 1,
+  OMIT_DATA_BAR = 2,
+  OMIT_ICON_SET = 4,
+  OMIT_FILTER = 8,
+  OMIT_TABLE = 16,
+  OMIT_PIVOT = 32,
+  OMIT_GROUP = 64,
+  OMIT_LINKED_IMAGE = 128,
+  OMIT_CHART = 256,
+  OMIT_EXTERNAL = 512,
+  OMIT_MACRO = 1024
+};
+
 /* Part 2, 9.3: what a part of the package points to. */
 typedef struct {
   /* TYPE is the last word of the address that names the kind. */

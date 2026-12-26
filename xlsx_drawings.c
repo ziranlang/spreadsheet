@@ -217,6 +217,9 @@ static void read_content(Input *in, Shape *shape) {
     } else if (in_place(in, "txBody")) {
       read_paragraphs(in->xml, &shape->text);
     } else if (in_drawing(in, "blip")) {
+      if (xml_get(in->xml, OFFICE_RELATIONS, "link")) {
+        in->book->xlsx_omissions |= OMIT_LINKED_IMAGE;
+      }
       const char *id = xml_get(in->xml, OFFICE_RELATIONS, "embed");
       const Relation *relation = xlsx_relation(&in->relations, id);
       shape->picture = relation && !relation->external ? relation->target : NULL;
@@ -260,6 +263,8 @@ static void read_anchor(Input *in) {
       anchor.width = (double)xml_integer(attribute(in->xml, "cx"), 0) / UNITS_PER_POINT;
       anchor.height =
           (double)xml_integer(attribute(in->xml, "cy"), 0) / UNITS_PER_POINT;
+    } else if (in_place(in, "grpSp")) {
+      in->book->xlsx_omissions |= OMIT_GROUP;
     } else if (in_place(in, "pic") || in_place(in, "sp") || in_place(in, "cxnSp") ||
                in_place(in, "graphicFrame")) {
       read_content(in, &shape);
@@ -298,6 +303,8 @@ bool xlsx_read_drawing(Package *package, const XlsxLooks *looks, const char *par
         xlsx_read_chart(package, looks, frame->part, frame->place, &element) &&
         !element.failed) {
       object->element = workbook_text(in.book, element.text, element.length);
+    } else {
+      in.book->xlsx_omissions |= OMIT_CHART;
     }
     xml_free(&element);
   }

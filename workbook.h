@@ -127,6 +127,10 @@ uint32_t workbook_revision(const Workbook *book);
 typedef void (*WorkbookFunctionVisit)(void *state, const char *name, size_t length);
 bool workbook_unsupported_functions(Workbook *book, WorkbookFunctionVisit visit,
                                     void *state);
+/* Stable feature identifiers omitted while opening the original .xlsx.
+ * The list describes import, so edits and undo leave it unchanged. */
+void workbook_import_omissions(const Workbook *book, WorkbookFunctionVisit visit,
+                               void *state);
 int32_t workbook_sheet_count(const Workbook *book);
 const char *workbook_sheet_name(const Workbook *book, int32_t sheet);
 bool workbook_sheet_visible(const Workbook *book, int32_t sheet);

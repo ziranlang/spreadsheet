@@ -133,6 +133,13 @@ static void append_function(void *state, const char *name, size_t length) {
   zxv_append(*(zx_value *)state, zxv_string_from_utf8(name, (unsigned int)length));
 }
 
+static zx_value import_omissions(zx_value self, zx_value arguments) {
+  (void)arguments;
+  zx_value list = zxv_array();
+  workbook_import_omissions(book_of(self), append_function, &list);
+  return list;
+}
+
 static zx_value unsupported_functions(zx_value self, zx_value arguments) {
   (void)arguments;
   zx_value list = zxv_array();
@@ -1030,6 +1037,7 @@ static zx_value document(Workbook *book) {
   zx_value object = zxv_object();
   method(object, "free", zxv_bind(close_book, self));
   method(object, "revision", zxv_bind(revision, self));
+  method(object, "importOmissions", zxv_bind(import_omissions, self));
   method(object, "unsupportedFunctions", zxv_bind(unsupported_functions, self));
   method(object, "sheetCount", zxv_bind(sheet_count, self));
   method(object, "sheetName", zxv_bind(sheet_name, self));
@@ -1110,6 +1118,7 @@ static void zx_module_init(void) {
       "export interface Snapshot { cells: () => number; uri: () => string; release: () "
       "=> void; }\n"
       "export interface Workbook { free: () => void; revision: () => number; "
+      "importOmissions: () => string[]; "
       "unsupportedFunctions: () => string[]; "
       "sheetCount: () => number; sheetName: (sheet: number) => string; sheetVisible: "
       "(sheet: number) => boolean; setSheetVisible: (sheet: number, visible: boolean) "

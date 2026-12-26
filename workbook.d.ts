@@ -2,6 +2,7 @@
 export interface Workbook {
   free: () => void;
   revision: () => number;
+  importOmissions: () => string[];
   unsupportedFunctions: () => string[];
   sheetCount: () => number;
   sheetName: (arg0: number) => string;

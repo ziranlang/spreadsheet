@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Report known Excel import omissions and recalculate additional scientific and matrix functions.
 - List unsupported functions in formulas and defined names for document editors.
 - Recalculate bonds, calendar dates, complex arithmetic and probability formulas after edits.
 - Preserve cached array results when saving Gnumeric files.

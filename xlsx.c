@@ -27,6 +27,30 @@ const XmlSpace xlsx_spaces[] = {
     {"http://purl.org/dc/terms/", "dcterms", CORE},
     {NULL, NULL, 0}};
 
+void workbook_import_omissions(const Workbook *book, WorkbookFunctionVisit visit,
+                               void *state) {
+  static const struct {
+    unsigned bit;
+    const char *id;
+  } features[] = {{OMIT_COLOR_SCALE, "colorScale"},
+                  {OMIT_DATA_BAR, "dataBar"},
+                  {OMIT_ICON_SET, "iconSet"},
+                  {OMIT_FILTER, "filterCriteria"},
+                  {OMIT_TABLE, "table"},
+                  {OMIT_PIVOT, "pivotTable"},
+                  {OMIT_GROUP, "groupedShapes"},
+                  {OMIT_LINKED_IMAGE, "linkedPicture"},
+                  {OMIT_CHART, "chart"},
+                  {OMIT_EXTERNAL, "externalWorkbook"},
+                  {OMIT_MACRO, "vbaProject"}};
+
+  for (size_t i = 0; i < sizeof features / sizeof *features; i++) {
+    if (book->xlsx_omissions & features[i].bit) {
+      visit(state, features[i].id, strlen(features[i].id));
+    }
+  }
+}
+
 typedef struct {
   const char *name;
   const char *relation;
@@ -649,8 +673,13 @@ static void read_condition(SheetInput *of, const char *areas) {
     for (int at = 0; word && at < 8; at++) {
       code = strcmp(operators[at], word) ? code : at;
     }
-  } else if (strcmp(type, "colorScale") && strcmp(type, "dataBar") &&
-             strcmp(type, "iconSet")) {
+  } else if (!strcmp(type, "colorScale")) {
+    in->book->xlsx_omissions |= OMIT_COLOR_SCALE;
+  } else if (!strcmp(type, "dataBar")) {
+    in->book->xlsx_omissions |= OMIT_DATA_BAR;
+  } else if (!strcmp(type, "iconSet")) {
+    in->book->xlsx_omissions |= OMIT_ICON_SET;
+  } else {
     code = CONDITION_FORMULA;
   }
   while (xml_child(in->xml, depth)) {
@@ -946,6 +975,11 @@ static bool read_worksheet(SheetInput *of) {
       if (read_area(attribute(in, "ref"), &area)) {
         gnumeric_put_filter(&of->after, &area);
       }
+      while (xml_child(in->xml, 2)) {
+        if (named(in, "filterColumn") && xml_child(in->xml, 3)) {
+          in->book->xlsx_omissions |= OMIT_FILTER;
+        }
+      }
     } else if (named(in, "printOptions")) {
       of->printing.centered = flag_of(in, "horizontalCentered", false);
       of->printing.middle = flag_of(in, "verticalCentered", false);
@@ -1000,6 +1034,12 @@ static bool read_sheet(Input *in, const char *part, int32_t index) {
   printing_start(&of.printing);
   of.printing.no_notes = true;
   xlsx_relations(in->package, part, &of.relations);
+  if (xlsx_target(&of.relations, "table")) {
+    in->book->xlsx_omissions |= OMIT_TABLE;
+  }
+  if (xlsx_target(&of.relations, "pivotTable")) {
+    in->book->xlsx_omissions |= OMIT_PIVOT;
+  }
   /* Column widths without a number are those of 8.43 digits, 64 pixels. */
   WorkbookArea all = {0, 0, WORKBOOK_ROWS - 1, WORKBOOK_COLUMNS - 1};
   loader_paint(in->loader, &of.paints, &all, look_at(in, 0));
@@ -1161,6 +1201,12 @@ static bool read_all(Input *in, const char *main) {
   Workbook *book = in->book;
   Relations relations = {NULL, 0, 0};
   xlsx_relations(in->package, main, &relations);
+  if (xlsx_target(&relations, "externalLink")) {
+    book->xlsx_omissions |= OMIT_EXTERNAL;
+  }
+  if (xlsx_target(&relations, "vbaProject")) {
+    book->xlsx_omissions |= OMIT_MACRO;
+  }
   if (!package_open(in->package, main, xlsx_spaces) || !named(in, "workbook")) {
     free(relations.items);
     return false;

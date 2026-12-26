@@ -238,6 +238,11 @@ static int compare(const char *first, const char *second, bool cells) {
   }
 }
 
+static void show_omission(void *state, const char *name, size_t length) {
+  fwrite(name, 1, length, state);
+  fputc('\n', state);
+}
+
 int main(int count, char **args) {
   WorkbookHost host = {NULL, noon, NULL, NULL};
   FILE *file = count > 1 ? fopen(args[1], "rb") : NULL;
@@ -257,6 +262,11 @@ int main(int count, char **args) {
   free(bytes);
   if (!book) {
     printf("refused: %s\n", problem);
+    return 0;
+  }
+  if (count == 3 && !strcmp(args[2], "--omissions")) {
+    workbook_import_omissions(book, show_omission, stdout);
+    workbook_free(book);
     return 0;
   }
   char *text = print_book(book);
