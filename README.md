@@ -41,7 +41,10 @@ what the cell shows and `cellValue` the result, `{ error: "#DIV/0!" }` for an er
   stays the same.
 - `copyRange` and `pasteRange` copy cells with their looks, also into another sheet.
 - `chart(sheet, index)` returns a chart as data: its axes, plots, series and values. This
-  module draws nothing.
+  module draws nothing. Stock plots carry high, low and close series, optionally
+  preceded by open. Surface plots keep their grid, projection and wireframe
+  setting. Gnumeric uses private plot types and ODS adds surface attributes.
+  Other applications may ignore those extensions.
 - `getObjects` and `setObjects` read and replace the drawings and controls of a sheet.
 
 ## What files keep
@@ -59,8 +62,10 @@ Editing a local source range updates the existing pivot layout and dependent
 formulas, including `GETPIVOTDATA`. Workbook uses the current worksheet values
 and keeps the original Excel cache XML intact. It handles selected report items,
 grouped months, subtotals and multiple measures. The source and refreshed results
-survive a save and reopen. External or incomplete data, unsupported calculations
-and new categories that require a different layout raise `pivotTable` in
+survive a save and reopen. New detail items can grow into free cells beside an
+existing sibling group with one label lane and no measures on that axis.
+Conflicting subtotal intersections stay blank. Collisions, unsupported layouts,
+external or incomplete data and unsupported calculations raise `pivotTable` in
 `importOmissions()`. Check that warning before relying on saved totals.
 
 Excel table references in cells and defined names become ordinary references to
