@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Recalculate financial formulas when editing and reopening workbooks.
 - Recalculate LET, FILTER and AGGREGATE, including hidden rows and nested totals.
 
 - Recalculate normal probabilities and t-tests after edits and reopening saved files.
