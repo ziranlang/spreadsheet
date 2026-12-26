@@ -52,6 +52,11 @@ survive a save and reopen. External or incomplete data, unsupported calculations
 and new categories that require a different layout raise `pivotTable` in
 `importOmissions()`. Check that warning before relying on saved totals.
 
+Excel table references in cells and defined names become ordinary references to
+worksheet ranges. Headers, data, totals, current rows and contiguous column spans
+track edits. The `table` import warning remains because automatic table resizing
+and table styles are not retained. `tests/tables.py` exercises both save formats.
+
 `cellStyle` exposes conditional fills, normalized bar endpoints, icon set and index,
 and whether to hide the value. Numeric, min/max, percent and percentile thresholds
 follow edits. Gnumeric and ODS saves retain these rules in a Workbook extension

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Calculate Excel table references across sheets and keep table filters after conversion.
+
 - Recalculate Excel color scales, data bars and icon sets after edits and reopening saved sheets.
 - Refresh grouped and filtered pivot results with explicit subtotals.
 

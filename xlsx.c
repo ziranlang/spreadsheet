@@ -55,6 +55,7 @@ typedef struct {
   const char *name;
   const char *relation;
   uint8_t visible;
+  Relations links;
 } SheetEntry;
 
 typedef struct {
@@ -77,6 +78,8 @@ typedef struct {
   NameEntry *names;
   int32_t name_count, name_room;
   XmlText scratch;
+  XlsxTable *tables;
+  Sheet *current;
 } Input;
 
 static const char *attribute(const Input *in, const char *name) {
@@ -308,9 +311,13 @@ static const XmlText *plain_formula(Input *in, const char *text, size_t length) 
 static Formula *make_formula(Input *in, const char *text, size_t length, int32_t row,
                              int32_t column, bool array) {
   const XmlText *formula = plain_formula(in, text, length);
-  return formula->failed ? NULL
-                         : loader_formula(in->loader, formula->text, formula->length,
-                                          row, column, array);
+  if (formula->failed) return NULL;
+  if (!in->tables) return loader_formula(in->loader,formula->text,formula->length,row,column,array);
+  XmlText resolved = {0};
+  xlsx_table_formula(&resolved, in->tables, in->current, row, column, formula->text, formula->length);
+  Formula *result = resolved.failed ? NULL : loader_formula(in->loader, resolved.text, resolved.length,row,column,array);
+  xml_free(&resolved);
+  return result;
 }
 
 /* -------------------------------------------------------------------- one sheet */
@@ -1100,9 +1107,14 @@ static bool read_sheet(Input *in, const char *part, int32_t index) {
   of.sheet = sheet;
   printing_start(&of.printing);
   of.printing.no_notes = true;
-  xlsx_relations(in->package, part, &of.relations);
-  if (xlsx_target(&of.relations, "table")) {
-    in->book->xlsx_omissions |= OMIT_TABLE;
+  of.relations = in->sheets[index].links;
+  in->current = sheet;
+  for (int i = 0; i < of.relations.count; i++) {
+    const Relation *link = &of.relations.items[i];
+    if (!link->external && !strcmp(link->type, "table") &&
+        package_open(in->package, link->target, xlsx_spaces) && named(in, "table")) {
+      while (xml_child(in->xml, 1)) if (named(in, "autoFilter")) read_filter(&of);
+    }
   }
   xlsx_read_pivots(in->package, sheet, &of.relations);
   /* Column widths without a number are those of 8.43 digits, 64 pixels. */
@@ -1128,7 +1140,7 @@ static bool read_sheet(Input *in, const char *part, int32_t index) {
   drawings_finish(in->book, sheet, &objects);
   good = good && !of.before.failed && !of.after.failed && !of.attributes.failed;
   shared_drop(&of.shared);
-  free(of.relations.items);
+  in->current = NULL;
   free(of.paints.items);
   free(of.rules.items);
   xml_free(&of.attributes);
@@ -1174,7 +1186,7 @@ static void read_workbook(Input *in) {
                             keep(in, xml_get(in->xml, OFFICE_RELATIONS, "id")),
                             !state || !strcmp(state, "visible") ? 0
                             : !strcmp(state, "veryHidden")      ? 2
-                                                                : 1};
+                                                                : 1, {0}};
         in->sheets[in->sheet_count++] = entry;
       }
     } else if (named(in, "definedNames")) {
@@ -1254,8 +1266,10 @@ static bool add_names(Input *in, int32_t home) {
     if ((local ? name->sheet : -1) != home || name->text.failed) {
       continue;
     }
-    Formula *formula =
-        loader_formula(in->loader, name->text.text, name->text.length, 0, 0, false);
+    XmlText resolved = {0};
+    xlsx_table_formula(&resolved, in->tables, NULL, -1, -1, name->text.text, name->text.length);
+    Formula *formula = resolved.failed ? NULL : loader_formula(in->loader, resolved.text, resolved.length, 0, 0, false);
+    xml_free(&resolved);
     good = loader_name(in->loader, name->name, local ? book->sheets[home]->id : -1,
                        formula);
   }
@@ -1299,6 +1313,21 @@ static bool read_all(Input *in, const char *main) {
       sheet->secret = in->sheets[at].visible == 2;
     }
   }
+  /* A formula may point to a table on a later sheet. Keep the relationship
+   * lists for the worksheet pass. Table style and resizing are not exported. */
+  for (int32_t at = 0; good && at < in->sheet_count; at++) {
+    const Relation *r = xlsx_relation(&relations, in->sheets[at].relation);
+    if (!r || r->external || strcmp(r->type, "worksheet")) continue;
+    Relations *links = &in->sheets[at].links;
+    xlsx_relations(in->package, r->target, links);
+    for (int i = 0; i < links->count; i++) {
+      const Relation *link = &links->items[i];
+      if (strcmp(link->type, "table")) continue;
+      book->xlsx_omissions |= OMIT_TABLE;
+      if (!link->external && package_open(in->package, link->target, xlsx_spaces))
+        xlsx_read_table(in->package, book->sheets[at], &in->tables);
+    }
+  }
   /* Names of the whole document first, then those of each sheet. */
   for (int32_t home = -1; good && home < book->sheet_count; home++) {
     good = add_names(in, home);
@@ -1340,6 +1369,8 @@ bool workbook_read_xlsx(Loader *loader, Package *package) {
   xml_free(&in.scratch);
   free(relations.items);
   free(in.texts);
+  for (int i = 0; i < in.sheet_count; i++) free(in.sheets[i].links.items);
+  xlsx_free_tables(in.tables);
   free(in.sheets);
   free(in.names);
   return good;

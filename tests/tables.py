@@ -1,0 +1,56 @@
+"""ECMA-376 structured references to a table on a later worksheet."""
+import pathlib
+import subprocess
+import tempfile
+import zipfile
+from xml.sax.saxutils import escape
+
+from omissions import OFFICE, SHEET, relations
+import run
+
+
+def worksheet(rows):
+    text = f'<worksheet xmlns="{SHEET}" xmlns:r="{OFFICE}"><sheetData>'
+    for i, cells in enumerate(rows, 1):
+        text += f'<row r="{i}">'
+        for col, value in zip('ABCDEFGHIJKLM', cells):
+            tag = 'f' if isinstance(value, str) else 'v'
+            text += f'<c r="{col}{i}"><{tag}>{escape(str(value))}</{tag}></c>'
+        text += '</row>'
+    return text + '</sheetData></worksheet>'
+
+
+def write(path):
+    with zipfile.ZipFile(path, 'w') as out:
+        out.writestr('_rels/.rels', relations(('officeDocument', 'xl/workbook.xml')))
+        out.writestr('xl/workbook.xml', f'<workbook xmlns="{SHEET}" xmlns:r="{OFFICE}"><sheets>'
+                     '<sheet name="Main" sheetId="1" r:id="r1"/>'
+                     '<sheet name="Raw data" sheetId="2" r:id="r2"/></sheets>'
+                     '<definedNames><definedName name="Prices">Sales[Price]</definedName>'
+                     '</definedNames></workbook>')
+        out.writestr('xl/_rels/workbook.xml.rels', relations(('worksheet', 'main.xml'),
+                                                              ('worksheet', 'data.xml')))
+        out.writestr('xl/main.xml', worksheet([[
+            'SUM(Sales[Price])', 'SUM(sales[[#Data],[Units]:[Price]])',
+            'SUM(Sales[[#Totals],[Price]])', 'SUM(Prices)', 'SUM(Sales)',
+            'SUM(Sales[[#Headers],[Units]])', 'SUM(Sales[[#All],[Price]])',
+            '"Sales[Price]"', 'SUM(Sales[Gross amount])', 'SUM(Sales[Tax \'#])']]))
+        out.writestr('xl/data.xml', worksheet([[100, 200, 0, 0], [2, 5, '[@Units]*[@Price]', 1],
+                                               [3, 7, 'Sales[[#This Row],[Units]]*[@[Price]]', 2],
+                                               [5, 12, 31, 3]]))
+        out.writestr('xl/_rels/data.xml.rels', relations(('table', 'sales.xml')))
+        out.writestr('xl/sales.xml', f'<table xmlns="{SHEET}" name="Sales" displayName="Sales" '
+                     'ref="A1:D4" totalsRowCount="1"><autoFilter ref="A1:D3">'
+                     '<filterColumn colId="0"><filters><filter val="2"/><filter val="3"/>'
+                     '</filters></filterColumn></autoFilter><tableColumns count="4">'
+                     '<tableColumn name="Units"/><tableColumn name="Price"/>'
+                     '<tableColumn name="Gross amount"/><tableColumn name="Tax #"/>'
+                     '</tableColumns></table>')
+
+
+if __name__ == '__main__':
+    tool, = run.build([run.HERE / 'tables.c'])
+    with tempfile.TemporaryDirectory() as folder:
+        path = pathlib.Path(folder) / 'structured.xlsx'
+        write(path)
+        subprocess.run([tool, path], check=True)

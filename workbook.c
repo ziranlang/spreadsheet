@@ -1203,6 +1203,7 @@ static void zx_module_init(void) {
   zxv_load("./charts.c");
   zxv_load("./pictures.c");
   zxv_load("./shapes.c");
+  zxv_load("./xlsx_tables.c");
   zxv_load("./xlsx.c");
   zxv_load("./filters.c");
   zxv_load("./visuals.c");
