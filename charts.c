@@ -77,7 +77,10 @@ static const struct {
                   {"GogLinePlot", CHART_LINES},     {"GogAreaPlot", CHART_AREAS},
                   {"GogPiePlot", CHART_PIE},        {"GogRingPlot", CHART_RING},
                   {"GogXYPlot", CHART_SCATTER},     {"GogBubblePlot", CHART_BUBBLES},
-                  {"GogRadarPlot", CHART_RADAR},    {"GogRadarAreaPlot", CHART_RADAR}};
+                  {"GogRadarPlot", CHART_RADAR},    {"GogRadarAreaPlot", CHART_RADAR},
+                  /* Private types keep the series roles through a native round trip. */
+                  {"ZiranStockPlot", CHART_STOCK}, {"ZiranSurfacePlot", CHART_SURFACE},
+                  {"ZiranSurface3DPlot", CHART_SURFACE_3D}};
 
 static const char *const axis_roles[4] = {"X-Axis", "Y-Axis", "X-Axis", "Y-Axis"};
 
@@ -317,6 +320,9 @@ static void put_plot(XmlText *out, const WorkbookChart *chart, const WorkbookPlo
     put_property(out, "x-axis", plot->second && chart->axes[2].present ? "2" : "1");
     put_property(out, "y-axis", plot->second && chart->axes[3].present ? "2" : "1");
   }
+  if (kind == CHART_SURFACE || kind == CHART_SURFACE_3D) {
+    put_flag(out, "ziran-filled", plot->filled);
+  }
   put_flag(out, "vary-style-by-element", plot->varied);
   for (int32_t at = 0; at < plot->count; at++) {
     put_series(out, plot, &plot->series[at], ++*number);
@@ -507,6 +513,9 @@ static void read_property(Input *in, const char *role, const char *name,
                                                         : CHART_PLAIN;
     } else if (!strcmp(name, "y-axis") || !strcmp(name, "x-axis")) {
       plot->second = plot->second || number > 1;
+    } else if (!strcmp(name, "ziran-filled") &&
+               (plot->kind == CHART_SURFACE || plot->kind == CHART_SURFACE_3D)) {
+      plot->filled = yes;
     } else if (!strcmp(name, "vary-style-by-element")) {
       plot->varied = yes;
     } else if (!strcmp(name, "overlap-percentage")) {

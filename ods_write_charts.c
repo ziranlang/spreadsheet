@@ -27,7 +27,8 @@ static const XmlText nothing = {NULL, 0, 0, false};
 /* 19.15.3. Bars that lie are columns of a chart that is turned. */
 static const char *const classes[CHART_KINDS] = {
     "chart:bar",  "chart:bar",     "chart:line",   "chart:area", "chart:circle",
-    "chart:ring", "chart:scatter", "chart:bubble", "chart:radar"};
+    "chart:ring", "chart:scatter", "chart:bubble", "chart:radar",
+    "chart:stock", "chart:surface", "chart:surface"};
 
 /* The number of the style with these words about a chart and its drawing. */
 static void put_style(Output *of, XmlText *to, const XmlText *words,
@@ -323,6 +324,11 @@ static void put_series(Output *of, XmlText *to, const WorkbookPlot *plot,
                     plot->kind == CHART_RADAR && plot->filled ? "chart:filled-radar"
                     : plot->kind == CHART_RING                ? "chart:circle"
                                                               : classes[plot->kind]);
+  if (plot->kind == CHART_SURFACE || plot->kind == CHART_SURFACE_3D) {
+    xml_put_attribute(to, "xmlns:zv", VISUAL_NAMESPACE);
+    xml_put_attribute(to, "zv:projection", plot->kind == CHART_SURFACE_3D ? "3d" : "2d");
+    xml_put_attribute(to, "zv:wireframe", plot->filled ? "false" : "true");
+  }
   put_series_style(of, to, plot, series, number);
   put_source(of, to, "chart:values-cell-range-address",
              bubbles ? series->sizes : series->values);

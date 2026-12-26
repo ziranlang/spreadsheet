@@ -4,8 +4,8 @@
 #include <math.h>
 #include <stdio.h>
 
-/* Charts of .xlsx files, ECMA-376 part 1, 21.2. Charts in three dimensions are drawn
- * flat, stock and surface charts as lines. */
+/* Charts of .xlsx files, ECMA-376 part 1, 21.2. Stock series use HLC or OHLC order.
+ * Surface plots retain the series grid and wireframe flag. */
 
 typedef struct {
   Workbook *book;
@@ -305,7 +305,8 @@ static const struct {
                   {"pieChart", CHART_PIE},         {"pie3DChart", CHART_PIE},
                   {"ofPieChart", CHART_PIE},       {"doughnutChart", CHART_RING},
                   {"scatterChart", CHART_SCATTER}, {"bubbleChart", CHART_BUBBLES},
-                  {"radarChart", CHART_RADAR}};
+                  {"radarChart", CHART_RADAR}, {"stockChart", CHART_STOCK},
+                  {"surfaceChart", CHART_SURFACE}, {"surface3DChart", CHART_SURFACE_3D}};
 
 static void read_plot(Input *in, WorkbookChartKind kind) {
   int32_t at = in->chart->count;
@@ -313,13 +314,17 @@ static void read_plot(Input *in, WorkbookChartKind kind) {
   if (!plot) {
     return;
   }
+  bool surface = kind == CHART_SURFACE || kind == CHART_SURFACE_3D;
+  plot->filled = surface;
   Group group = {kind == CHART_SCATTER, true, false};
   int64_t *ids = in->ids[at];
   int id = 0, depth = in->xml->depth;
   ids[0] = ids[1] = -1;
   plot->varied = kind == CHART_PIE || kind == CHART_RING;
   while (!in->book->failed && xml_child(in->xml, depth)) {
-    if (named(in, "barDir")) {
+    if (surface && named(in, "wireframe")) {
+      plot->filled = !flag_of(in);
+    } else if (named(in, "barDir")) {
       plot->kind = says(in, "bar") ? CHART_BARS : CHART_COLUMNS;
     } else if (named(in, "grouping")) {
       plot->grouping = says(in, "stacked")          ? CHART_STACKED
@@ -355,6 +360,19 @@ static void read_plot(Input *in, WorkbookChartKind kind) {
       plot->hole = percentage(in, 50) / 100;
     } else if (named(in, "axId") && id < 2) {
       ids[id++] = xml_integer(value_of(in), -1);
+    }
+  }
+  if (kind == CHART_STOCK || surface) {
+    bool valid = surface ? plot->count >= 2 : plot->count == 3 || plot->count == 4;
+    for (int32_t i = 0; i < plot->count; i++) {
+      if (!plot->series[i].values) valid = false;
+    }
+    if (!valid) {
+      in->book->xlsx_omissions |= OMIT_CHART;
+      for (int32_t i = 0; i < plot->count; i++) free(plot->series[i].points);
+      free(plot->series);
+      memset(plot, 0, sizeof *plot);
+      in->chart->count--;
     }
   }
 }
@@ -433,11 +451,6 @@ static void read_plots(Input *in) {
   while (!in->book->failed && xml_child(in->xml, depth)) {
     if (named(in, "valAx") || named(in, "catAx") || named(in, "dateAx")) {
       read_axis(in);
-      continue;
-    }
-    if (named(in, "stockChart") || named(in, "surfaceChart") ||
-        named(in, "surface3DChart")) {
-      in->book->xlsx_omissions |= OMIT_CHART;
       continue;
     }
     for (size_t at = 0; at < sizeof plot_kinds / sizeof *plot_kinds; at++) {

@@ -3,8 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 
-/* Charts of .ods files, section 11. Stock and surface charts are drawn as lines and
- * those in three dimensions flat. */
+/* Charts of .ods files, section 11. Surface projection and wireframe use private attributes. */
 
 /* A cell of the table that a chart may bring along, 11.9. */
 typedef struct {
@@ -63,7 +62,7 @@ static bool kind_of(const char *name, WorkbookChartKind *kind) {
                {"circle", CHART_PIE},      {"ring", CHART_RING},
                {"scatter", CHART_SCATTER}, {"bubble", CHART_BUBBLES},
                {"radar", CHART_RADAR},     {"filled-radar", CHART_RADAR},
-               {"stock", CHART_LINES},     {"surface", CHART_LINES}};
+               {"stock", CHART_STOCK},     {"surface", CHART_SURFACE}};
 
   const char *colon = name ? strchr(name, ':') : NULL;
   for (size_t at = 0; colon && at < sizeof kinds / sizeof *kinds; at++) {
@@ -277,6 +276,11 @@ static void read_series(Input *in) {
            : in->kind == CHART_BARS && kind == CHART_COLUMNS ? CHART_BARS
                                                              : kind;
     filled = strstr(class, "filled") != NULL;
+  }
+  if (kind == CHART_SURFACE) {
+    const char *projection = xml_get(in->xml, VISUAL_XML, "projection");
+    if (projection && !strcmp(projection, "3d")) kind = CHART_SURFACE_3D;
+    filled = !xml_true(xml_get(in->xml, VISUAL_XML, "wireframe"), false);
   }
   bool second = axis && ((name && *name && !strcmp(axis, name)) ||
                          (other && *other && !strcmp(axis, other)));
