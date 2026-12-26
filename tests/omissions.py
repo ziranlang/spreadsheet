@@ -51,7 +51,7 @@ if __name__ == '__main__':
                 '<conditionalFormatting sqref="B2"><cfRule type="dataBar"/>'
                 '<cfRule type="colorScale"/><cfRule type="iconSet"/>'
                 '<cfRule type="dataBar"/></conditionalFormatting>',
-          ['colorScale', 'dataBar', 'iconSet', 'filterCriteria'])
+          ['colorScale', 'dataBar', 'iconSet'])
     check(tool, '<drawing r:id="r1"/>',
           ['table', 'pivotTable', 'groupedShapes', 'linkedPicture'], True)
     print('3 synthetic import reports passed')

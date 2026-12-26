@@ -1670,6 +1670,7 @@ static void put_view(Input *in, const View *view, Sheet *sheet, int32_t index,
     gnumeric_put_view(&after, &scrolled, NULL, NULL);
   }
   const XmlText *filters = &in->filters[index];
+  after.failed |= filters->failed;
   if (filters->length) {
     xml_put(&after, "<gnm:Filters>");
     xml_put_bytes(&after, filters->text, filters->length);
@@ -1858,6 +1859,72 @@ static void read_calculation(Input *in) {
   }
 }
 
+/* ODF 1.3 part 3, table:filter-condition. Keep each two-term column
+ * together when reading back the groups written by put_filter_field. */
+static bool read_filter_term(Input *in, FilterField *field, int i) {
+  const char *op = table(in, "operator"), *value = table(in, "value");
+  const char *type = table(in, "data-type");
+  if (!op || !in_table(in, "filter-condition")) {
+    return false;
+  }
+  if (!i && !strcmp(op, "empty")) {
+    field->blanks = true;
+    return true;
+  }
+  if (!i && (!strcmp(op, "top values") || !strcmp(op, "bottom values") ||
+             !strcmp(op, "top percent") || !strcmp(op, "bottom percent"))) {
+    field->bucket = true;
+    field->top = *op == 't';
+    field->items = strstr(op, "values") != NULL;
+    field->count = xml_number(value, -1);
+    return field->count > 0;
+  }
+  for (int k = 0; k < 6; k++) {
+    if (!strcmp(op, filter_ops[k][2])) {
+      field->op[i] = filter_ops[k][1];
+      field->numeric[i] = type && !strcmp(type, "number");
+      field->value[i] = keep(in, value);
+      return field->value[i] != NULL;
+    }
+  }
+  return false;
+}
+
+static bool read_filter_group(Input *in, XmlText *fields, int width, int level) {
+  bool either = in_table(in, "filter-or");
+  int depth = in->xml->depth;
+  FilterField field = {0};
+  int terms = 0;
+  while (xml_child(in->xml, depth)) {
+    int64_t index = xml_integer(table(in, "field-number"), -1);
+    if (terms && field.index != index) {
+      if (either) {
+        return false;
+      }
+      gnumeric_put_field(fields, &field);
+      field = (FilterField){0};
+      terms = 0;
+    }
+    if (!either && level < 2 && (in_table(in, "filter-and") || in_table(in, "filter-or"))) {
+      if (!read_filter_group(in, fields, width, level + 1)) {
+        return false;
+      }
+    } else {
+      if (index < 0 || index >= width || terms == 2 || field.blanks || field.bucket ||
+          !read_filter_term(in, &field, terms)) {
+        return false;
+      }
+      field.index = index;
+      field.both = !either;
+      terms++;
+    }
+  }
+  if (terms) {
+    gnumeric_put_field(fields, &field);
+  }
+  return true;
+}
+
 /* 9.4.15: those with a name work like named ranges, and those that show buttons are
  * filters. */
 static void read_ranges(Input *in) {
@@ -1879,9 +1946,24 @@ static void read_ranges(Input *in) {
       int32_t sheet =
           workbook_find_sheet(in->book, name.text ? name.text : "", name.length);
       if (sheet >= 0) {
-        xml_put(&in->filters[sheet], "<gnm:Filter Area=\"");
-        put_area(&in->filters[sheet], &area);
-        xml_put(&in->filters[sheet], "\"/>");
+        XmlText *out = &in->filters[sheet];
+        xml_put(out, "<gnm:Filter Area=\"");
+        put_area(out, &area);
+        bool has_fields = false;
+        while (xml_child(in->xml, depth + 1)) {
+          if (in_table(in, "filter")) {
+            XmlText fields = {0};
+            if (read_filter_group(in, &fields, area.right - area.left + 1, 0) &&
+                fields.length && !has_fields) {
+              xml_put(out, "\">");
+              xml_put_bytes(out, fields.text, fields.length);
+              has_fields = true;
+            }
+            out->failed |= fields.failed;
+            xml_free(&fields);
+          }
+        }
+        xml_put(out, has_fields ? "</gnm:Filter>" : "\"/>");
       }
     }
     xml_free(&name);

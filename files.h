@@ -167,7 +167,16 @@ unsigned gnumeric_read_changes(Workbook *book, XmlReader *xml, WorkbookLook *loo
  * in view and REST the first cell behind them, or both are NULL. */
 void gnumeric_put_view(XmlText *out, const WorkbookArea *corner,
                        const WorkbookArea *frozen, const WorkbookArea *rest);
-void gnumeric_put_filter(XmlText *out, const WorkbookArea *area);
+typedef struct {
+  int64_t index;
+  const char *op[2], *value[2];
+  bool numeric[2], both, blanks, bucket, top, items;
+  double count;
+} FilterField;
+
+extern const char *const filter_ops[6][3];
+void gnumeric_put_field(XmlText *out, const FilterField *field);
+void gnumeric_put_filter(XmlText *out, const WorkbookArea *area, const XmlText *fields);
 /* A link to an ADDRESS, a PLACE in it or, without an address, in this document. Writes
  * nothing when both are missing. */
 void gnumeric_put_link(XmlText *out, const char *address, const char *place,

@@ -1239,6 +1239,63 @@ static void put_place(XmlText *out, const char *name, int64_t value) {
   put_item(out, name, "int", text);
 }
 
+/* ODF 1.3 part 3, table:filter. Columns are ANDed, with a nested group
+ * for a column containing two comparisons. */
+static void put_filter_field(XmlText *out, XmlReader *xml) {
+  int64_t index = xml_integer(xml_get(xml, XML_NONE, "Index"), -1);
+  const char *type = xml_get(xml, XML_NONE, "Type");
+  if (!type || index < 0) {
+    return;
+  }
+  const char *op[2] = {NULL, NULL}, *value[2] = {"", NULL};
+  bool numeric[2] = {false, false};
+  bool both = xml_true(xml_get(xml, XML_NONE, "IsAnd"), false);
+  if (!strcmp(type, "blanks")) {
+    op[0] = "empty";
+  } else if (!strcmp(type, "bucket")) {
+    bool top = xml_true(xml_get(xml, XML_NONE, "top"), true);
+    bool items = xml_true(xml_get(xml, XML_NONE, "items"), true);
+    op[0] = top ? (items ? "top values" : "top percent")
+                : (items ? "bottom values" : "bottom percent");
+    value[0] = xml_get(xml, XML_NONE, "count");
+    numeric[0] = true;
+  } else if (!strcmp(type, "expr")) {
+    for (int i = 0; i < 2; i++) {
+      const char *code = xml_get(xml, XML_NONE, i ? "Op1" : "Op0");
+      if (!code && i) {
+        break;
+      }
+      for (int k = 0; code && k < 6; k++) {
+        if (!strcmp(code, filter_ops[k][1])) {
+          op[i] = filter_ops[k][2];
+        }
+      }
+      value[i] = xml_get(xml, XML_NONE, i ? "ValueType1" : "ValueType0");
+      numeric[i] = xml_integer(xml_get(xml, XML_NONE, i ? "Value1" : "Value0"), 60) == 40;
+      if (!op[i] || !value[i]) {
+        return;
+      }
+    }
+  }
+  if (!op[0] || !value[0]) {
+    return;
+  }
+  if (op[1]) {
+    xml_put(out, both ? "<table:filter-and>" : "<table:filter-or>");
+  }
+  for (int i = 0; i < 2 && op[i]; i++) {
+    xml_put(out, "<table:filter-condition");
+    xml_put_integer(out, "table:field-number", index);
+    xml_put_attribute(out, "table:operator", op[i]);
+    xml_put_attribute(out, "table:data-type", numeric[i] ? "number" : "text");
+    xml_put_attribute(out, "table:value", value[i]);
+    xml_put(out, "/>");
+  }
+  if (op[1]) {
+    xml_put(out, both ? "</table:filter-and>" : "</table:filter-or>");
+  }
+}
+
 /* How a sheet is shown, and the filters it has for the document. */
 static void put_view(OdsOutput *out, XmlText *to, XmlText *filters, int32_t index) {
   static const struct {
@@ -1284,7 +1341,29 @@ static void put_view(OdsOutput *out, XmlText *to, XmlText *filters, int32_t inde
         xml_put(filters, "<table:database-range");
         xml_put_attribute(filters, "table:name", name);
         xml_put_attribute(filters, "table:target-range-address", target.text);
-        xml_put(filters, " table:display-filter-buttons=\"true\"/>");
+        xml_put(filters, " table:display-filter-buttons=\"true\">");
+        XmlText fields = nothing;
+        int count = 0;
+        while (xml_child(xml, depth + 1)) {
+          if (xml_is(xml, GNUMERIC, "Field")) {
+            size_t start = fields.length;
+            put_filter_field(&fields, xml);
+            count += fields.length > start;
+          }
+        }
+        if (count) {
+          xml_put(filters, "<table:filter>");
+          if (count > 1) {
+            xml_put(filters, "<table:filter-and>");
+          }
+          xml_put_bytes(filters, fields.text, fields.length);
+          if (count > 1) {
+            xml_put(filters, "</table:filter-and>");
+          }
+          xml_put(filters, "</table:filter>");
+        }
+        end_text(filters, &fields);
+        xml_put(filters, "</table:database-range>");
         end_text(filters, &target);
       }
     }

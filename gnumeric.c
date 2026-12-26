@@ -1031,10 +1031,50 @@ void gnumeric_put_view(XmlText *out, const WorkbookArea *corner,
   }
 }
 
-void gnumeric_put_filter(XmlText *out, const WorkbookArea *area) {
+/* ECMA-376, Gnumeric and ODF 1.3 table:operator. */
+const char *const filter_ops[6][3] = {
+    {"equal", "eq", "="}, {"notEqual", "ne", "!="},
+    {"lessThan", "lt", "<"}, {"lessThanOrEqual", "lte", "<="},
+    {"greaterThan", "gt", ">"}, {"greaterThanOrEqual", "gte", ">="}};
+
+/* Checked against files saved by ssconvert 1.12. Value holds the type
+ * number and ValueType holds the actual operand in this format. */
+void gnumeric_put_field(XmlText *out, const FilterField *field) {
+  xml_put(out, "<gnm:Field");
+  xml_put_integer(out, "Index", field->index);
+  if (field->blanks) {
+    xml_put_attribute(out, "Type", "blanks");
+  } else if (field->bucket) {
+    xml_put_attribute(out, "Type", "bucket");
+    xml_put_integer(out, "top", field->top);
+    xml_put_integer(out, "items", field->items);
+    xml_put_integer(out, "rel_range", field->items);
+    xml_put_number(out, "count", field->count);
+  } else {
+    xml_put_attribute(out, "Type", "expr");
+    for (int i = 0; i < 2 && field->op[i]; i++) {
+      xml_put_attribute(out, i ? "Op1" : "Op0", field->op[i]);
+      xml_put_integer(out, i ? "Value1" : "Value0", field->numeric[i] ? 40 : 60);
+      xml_put_attribute(out, i ? "ValueType1" : "ValueType0", field->value[i]);
+    }
+    if (field->op[1]) {
+      xml_put_integer(out, "IsAnd", field->both);
+    }
+  }
+  xml_put(out, "/>");
+}
+
+void gnumeric_put_filter(XmlText *out, const WorkbookArea *area, const XmlText *fields) {
   xml_put(out, "<gnm:Filters><gnm:Filter Area=\"");
   put_area(out, area);
-  xml_put(out, "\"/></gnm:Filters>");
+  if (fields->length) {
+    xml_put(out, "\">");
+    xml_put_bytes(out, fields->text, fields->length);
+    xml_put(out, "</gnm:Filter></gnm:Filters>");
+  } else {
+    xml_put(out, "\"/></gnm:Filters>");
+  }
+  out->failed |= fields->failed;
 }
 
 void gnumeric_put_link(XmlText *out, const char *address, const char *place,

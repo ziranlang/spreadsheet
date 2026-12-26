@@ -924,6 +924,77 @@ static void read_notes(Input *in, const char *part, Drawings *objects) {
   free(authors);
 }
 
+/* ECMA-376 part 1, 18.3.2. A filterColumn selects one kind of criterion.
+ * Never retain just part of a disjunction that would hide more rows. */
+static const char *filter_operator(const char *name) {
+  if (!name) {
+    return "eq";
+  }
+  for (int i = 0; i < 6; i++) {
+    if (!strcmp(name, filter_ops[i][0])) {
+      return filter_ops[i][1];
+    }
+  }
+  return NULL;
+}
+
+static bool read_criteria(Input *in, FilterField *field) {
+  if (named(in, "top10")) {
+    field->bucket = true;
+    field->top = flag_of(in, "top", true);
+    field->items = !flag_of(in, "percent", false);
+    field->count = xml_number(attribute(in, "val"), -1);
+    return field->count > 0 && field->count <= (field->items ? 500 : 100) &&
+           (!field->items || floor(field->count) == field->count) && !xml_child(in->xml, 4);
+  }
+  bool custom = named(in, "customFilters");
+  if (!custom && !named(in, "filters")) {
+    return false;
+  }
+  field->both = custom && flag_of(in, "and", false);
+  field->blanks = !custom && flag_of(in, "blank", false);
+  int n = 0;
+  while (xml_child(in->xml, 4)) {
+    if (n == 2 || field->blanks || !named(in, custom ? "customFilter" : "filter")) {
+      return false;
+    }
+    const char *val = attribute(in, "val");
+    field->op[n] = custom ? filter_operator(attribute(in, "operator")) : "eq";
+    if (!val || !field->op[n] || !(field->value[n] = keep(in, val))) {
+      return false;
+    }
+    field->numeric[n++] = isfinite(xml_number(val, NAN));
+  }
+  return field->blanks || n > 0;
+}
+
+static void read_filter(SheetInput *of) {
+  Input *in = of->in;
+  WorkbookArea area;
+  bool valid = read_area(attribute(in, "ref"), &area);
+  XmlText fields = {0};
+  while (xml_child(in->xml, 2)) {
+    if (!named(in, "filterColumn")) {
+      continue;
+    }
+    FilterField field = {0};
+    field.index = number_of(in, "colId", -1);
+    if (!xml_child(in->xml, 3)) {
+      continue;
+    }
+    if (!valid || field.index < 0 || field.index > area.right - area.left ||
+        !read_criteria(in, &field) || xml_child(in->xml, 3)) {
+      in->book->xlsx_omissions |= OMIT_FILTER;
+    } else {
+      gnumeric_put_field(&fields, &field);
+    }
+  }
+  if (valid) {
+    gnumeric_put_filter(&of->after, &area, &fields);
+  }
+  xml_free(&fields);
+}
+
 static bool read_worksheet(SheetInput *of) {
   Input *in = of->in;
   Sheet *sheet = of->sheet;
@@ -971,15 +1042,7 @@ static bool read_worksheet(SheetInput *of) {
         read_link(of);
       }
     } else if (named(in, "autoFilter")) {
-      WorkbookArea area;
-      if (read_area(attribute(in, "ref"), &area)) {
-        gnumeric_put_filter(&of->after, &area);
-      }
-      while (xml_child(in->xml, 2)) {
-        if (named(in, "filterColumn") && xml_child(in->xml, 3)) {
-          in->book->xlsx_omissions |= OMIT_FILTER;
-        }
-      }
+      read_filter(of);
     } else if (named(in, "printOptions")) {
       of->printing.centered = flag_of(in, "horizontalCentered", false);
       of->printing.middle = flag_of(in, "verticalCentered", false);
