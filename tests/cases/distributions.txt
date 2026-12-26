@@ -120,3 +120,23 @@ C5	75
 set B3	6
 C2	13
 C4	0
+new
+set A1	2024
+set B1	=HDATE(A1,10,3)
+set B2	=IMABS("3+4i")
+set B3	=ROUND(R.PNORM(0,0,1)*100,0)
+set B4	=PDURATION(1,100,400)
+B1	1 Tishri 5785
+B2	5
+B3	50
+B4	2.00
+save gnumeric
+B1	1 Tishri 5785
+B2	5
+B3	50
+B4	2.00
+save ods
+B1	1 Tishri 5785
+B2	5
+B3	50
+B4	2.00

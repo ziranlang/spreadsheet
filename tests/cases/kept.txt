@@ -1,5 +1,5 @@
 # Formulas with functions that are not there yet show the result of the file until
-# something they read changes. PDURATION exercises that path. The regex cells
+# something they read changes. PDURATION and the regex cells
 # recalculate from their inputs, including after structural edits.
 
 open kept.xlsx
@@ -28,8 +28,8 @@ undo
 # A change of what it reads, even through another formula, does not.
 set A1	13
 B1	TRUE
-B2	#UNSUPPORTED!
-C2	#UNSUPPORTED!
+B2	77
+C2	154
 B4	x3
 C1	43
 undo
@@ -59,7 +59,7 @@ B2	77
 duplicate Other name	Second
 Second!B2	77
 set Second!A1	1
-Second!B2	#UNSUPPORTED!
+Second!B2	77
 B2	77
 undo
 undo
@@ -75,7 +75,7 @@ undo
 
 # Typing the formula again asks for a new result.
 set B2	=PDURATION(0.025,A1,A2)*0+77
-B2	#UNSUPPORTED!
+B2	77
 undo
 
 save gnumeric
@@ -87,5 +87,5 @@ B7	seven
 B6	FALSE
 C2	154
 set A2	11
-B2	#UNSUPPORTED!
+B2	77
 B4	x3.5
