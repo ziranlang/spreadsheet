@@ -52,8 +52,12 @@ survive a save and reopen. External or incomplete data, unsupported calculations
 and new categories that require a different layout raise `pivotTable` in
 `importOmissions()`. Check that warning before relying on saved totals.
 
-From `.xlsx` files this module leaves out color scales, data bars, icon sets, the criteria
-of filters, the newest chart kinds, grouped shapes and linked pictures. OpenDocument has
+`cellStyle` exposes conditional fills, normalized bar endpoints, icon set and index,
+and whether to hide the value. Numeric, min/max, percent and percentile thresholds
+follow edits. Gnumeric and ODS saves retain these rules in a Workbook extension
+that other editors may drop. Formula thresholds and unsupported Excel rules still
+raise import warnings. Some filter criteria, chart kinds, grouped shapes and linked
+pictures remain unsupported. OpenDocument has
 no place for some looks of `.gnumeric` files, such as a distributed alignment.
 
 A document holds up to 16,777,216 rows, 16,384 columns and 16,777,216 cells. Its texts

@@ -1806,6 +1806,8 @@ static bool read_table(Input *in) {
           read_shape(&of, &anchor);
         }
       }
+    } else if (named(in, VISUAL_XML, "visuals")) {
+      read_visuals(in->loader, sheet, in->xml);
     } else if (named(in, PIVOT_XML, "pivots")) {
       read_pivots(in->loader, sheet, in->xml);
     } else if (in_table(in, "named-expressions")) {

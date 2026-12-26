@@ -418,9 +418,16 @@ static zx_value cell_style(zx_value self, zx_value arguments) {
   uint32_t ink = workbook_ink(book, sheet, row, column);
   const WorkbookLook *look = workbook_look(book, sheet, row, column);
   zx_value style = zxv_object();
-  zxv_set(style, zxv_string("bgRgba"), zxv_number(look->has_fill ? look->fill : 0));
+  WorkbookVisual v = workbook_visual(book, sheet, row, column);
+  zxv_set(style, zxv_string("bgRgba"), zxv_number(v.fill ? v.fill : look->has_fill ? look->fill : 0));
+  zxv_set(style, zxv_string("dataBarRgba"), zxv_number(v.bar_color));
+  zxv_set(style, zxv_string("dataBarStart"), zxv_number(v.bar_start));
+  zxv_set(style, zxv_string("dataBarEnd"), zxv_number(v.bar_end));
+  zxv_set(style, zxv_string("iconSet"), zxv_string(v.icon_set ? v.icon_set : ""));
+  zxv_set(style, zxv_string("iconIndex"), zxv_number(v.icon));
+  zxv_set(style, zxv_string("hideValue"), zxv_boolean(v.hide_value));
   zxv_set(style, zxv_string("fgRgba"), zxv_number(ink));
-  zxv_set(style, zxv_string("hasBg"), zxv_boolean(look->has_fill));
+  zxv_set(style, zxv_string("hasBg"), zxv_boolean(v.fill || look->has_fill));
   zxv_set(style, zxv_string("hasFg"), zxv_boolean(ink != 0));
   zxv_set(style, zxv_string("bold"), zxv_boolean(look->bold));
   zxv_set(style, zxv_string("italic"), zxv_boolean(look->italic));
@@ -1099,7 +1106,7 @@ static void zx_module_init(void) {
   zxv_type_source(
       "export interface MergeRange { startRow: number; startCol: number; endRow: "
       "number; endCol: number; }\n"
-      "export interface CellStyle { bgRgba: number; fgRgba: number; hasBg: boolean; "
+      "export interface CellStyle { dataBarRgba: number; dataBarStart: number; dataBarEnd: number; iconSet: string; iconIndex: number; hideValue: boolean; bgRgba: number; fgRgba: number; hasBg: boolean; "
       "hasFg: boolean; bold: boolean; italic: boolean; underline: boolean; strike: "
       "boolean; alignH: number; alignV: number; indent: number; script: number; wrap: "
       "boolean; fontSize: number; fontName: string; format: string; borderTopRgba: "
@@ -1197,6 +1204,7 @@ static void zx_module_init(void) {
   zxv_load("./pictures.c");
   zxv_load("./shapes.c");
   zxv_load("./xlsx.c");
+  zxv_load("./visuals.c");
   zxv_load("./xlsx_pivots.c");
   zxv_load("./pivot_refresh.c");
   zxv_load("./xlsx_looks.c");

@@ -22,6 +22,7 @@ const XmlSpace gnumeric_spaces[] = {
     {"http://purl.org/dc/elements/1.1/", "dc", DUBLIN},
     {"http://www.w3.org/1999/xlink", "xlink", XLINK},
     {"http://openoffice.org/2004/office", "ooo", OPEN_OFFICE},
+    {VISUAL_NAMESPACE, "zv", VISUAL_XML},
     {PIVOT_NAMESPACE, "zp", PIVOT_XML},
     {NULL, NULL, 0}};
 
@@ -750,6 +751,8 @@ static bool read_sheet(Input *in) {
         good = named(in, "ArrayResult") ? read_array_result(in, sheet)
                                         : !named(in, "Cell") || read_cell(in, sheet);
       }
+    } else if (xml_is(in->xml, VISUAL_XML, "visuals")) {
+      read_visuals(in->loader, sheet, in->xml);
     } else if (xml_is(in->xml, PIVOT_XML, "pivots")) {
       read_pivots(in->loader, sheet, in->xml);
     } else if (named(in, "MergedRegions")) {
@@ -1734,6 +1737,7 @@ static bool put_sheet(Workbook *book, XmlText *out, int32_t index, Numbers *numb
     put_cell(book, out, cell, index, cursor.row, cursor.column, numbers);
   }
   xml_put(out, "</gnm:Cells>\n");
+  put_visuals(out, sheet);
   put_pivots(out, sheet);
   if (sheet->merges && sheet->merges->count) {
     xml_put(out, "<gnm:MergedRegions>");
@@ -1761,7 +1765,7 @@ bool workbook_write_gnumeric(Workbook *book, XmlText *out) {
                "<gnm:Workbook");
   for (const XmlSpace *space = gnumeric_spaces; space->address; space++) {
     if (space == gnumeric_spaces ||
-        (space->number != GNUMERIC && space->number != PIVOT_XML)) {
+        (space->number != GNUMERIC && space->number != VISUAL_XML && space->number != PIVOT_XML)) {
       xml_put(out, " xmlns:");
       xml_put(out, space->prefix);
       xml_put(out, "=\"");

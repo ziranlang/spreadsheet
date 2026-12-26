@@ -66,6 +66,7 @@ void workbook_free(Workbook *book) {
   }
   formula_arena_free(&book->arena);
   formula_arena_free(&book->answers);
+  formula_arena_free(&book->visual_storage);
   formula_arena_free(&book->pivot_storage);
   formula_tree_free(book->asked);
   free(book);
@@ -83,6 +84,7 @@ bool workbook_changed(Workbook *book) {
 
 void workbook_prepare(Workbook *book) {
   if (book->stale) {
+    book->visual_generation++;
     book->stale = false;
     book->failed = false;
     workbook_mark_changing(book);
@@ -1313,7 +1315,7 @@ static bool shift_cells(Workbook *book, const Shift *shift, int32_t at, Cells *n
 }
 
 /* The first and last place of a thing after an edit. False when it is gone. */
-static bool shift_ends(const FormulaEdit *edit, int32_t limit, int32_t *first,
+bool workbook_shift_ends(const FormulaEdit *edit, int32_t limit, int32_t *first,
                        int32_t *last) {
   int32_t end = edit->start - edit->count;
   if (edit->count > 0) {
@@ -1413,8 +1415,8 @@ static void shift_things(Workbook *book, Sheet *sheet, const FormulaEdit *edit) 
   int32_t kept = 0;
   for (int32_t at = 0; merges && at < merges->count; at++) {
     WorkbookArea area = merges->items[at];
-    bool stays = edit->rows ? shift_ends(edit, limit, &area.top, &area.bottom)
-                            : shift_ends(edit, limit, &area.left, &area.right);
+    bool stays = edit->rows ? workbook_shift_ends(edit, limit, &area.top, &area.bottom)
+                            : workbook_shift_ends(edit, limit, &area.left, &area.right);
     if (stays && (area.top != area.bottom || area.left != area.right)) {
       merges->items[kept++] = area;
     }
@@ -1432,8 +1434,8 @@ static void shift_things(Workbook *book, Sheet *sheet, const FormulaEdit *edit) 
   for (int32_t at = 0; at < count; at++) {
     WorkbookObject object = sheet->objects->items[at];
     WorkbookArea *area = &object.area;
-    if (edit->rows ? shift_ends(edit, limit, &area->top, &area->bottom)
-                   : shift_ends(edit, limit, &area->left, &area->right)) {
+    if (edit->rows ? workbook_shift_ends(edit, limit, &area->top, &area->bottom)
+                   : workbook_shift_ends(edit, limit, &area->left, &area->right)) {
       objects[kept++] = object;
     }
   }
@@ -1512,6 +1514,7 @@ static bool change_structure(Workbook *book, int32_t at, bool rows, int32_t star
     looks = old_looks;
     sizes = old_sizes;
     shift_things(book, sheet, &shift.edit);
+    workbook_shift_visuals(book, sheet, &shift.edit);
     for (int32_t i = 0; i < book->sheet_count; i++) {
       workbook_follow_pivots(book, i, sheet->name, sheet->name, &shift.edit);
     }

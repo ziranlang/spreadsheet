@@ -207,6 +207,16 @@ double workbook_distance(const Workbook *book, int32_t sheet, bool rows, int32_t
 /* Never NULL. */
 const WorkbookLook *workbook_look(const Workbook *book, int32_t sheet, int32_t row,
                                   int32_t column);
+/* Conditional overlays. Bar coordinates are fractions of the cell width.
+ * Icons are zero-based, in the order defined by the named OOXML set. */
+typedef struct {
+  uint32_t fill, bar_color;
+  double bar_start, bar_end;
+  const char *icon_set;
+  int32_t icon;
+  bool hide_value;
+} WorkbookVisual;
+WorkbookVisual workbook_visual(Workbook *book, int32_t sheet, int32_t row, int32_t column);
 /* The text color with what a number format such as [Red] adds. Zero for none. */
 uint32_t workbook_ink(Workbook *book, int32_t sheet, int32_t row, int32_t column);
 bool workbook_set_look(Workbook *book, int32_t sheet, const WorkbookArea *area,

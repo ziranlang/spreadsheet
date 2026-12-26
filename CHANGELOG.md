@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Recalculate Excel color scales, data bars and icon sets after edits and reopening saved sheets.
+- Refresh grouped and filtered pivot results with explicit subtotals.
+
 - Refresh ATL_LAST formulas and dependent cells when a host supplies a tag feed.
 - Open overlapping Excel rule ranges and retain common worksheet filters in Gnumeric and ODS.
 - Refresh Excel pivot results after source edits, including after Gnumeric and ODS saves.

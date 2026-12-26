@@ -53,6 +53,7 @@ typedef struct {
   uint32_t palette[64];
 } XlsxLooks;
 
+bool xlsx_visual(Package *package, XlsxLooks *looks, Sheet *sheet, const char *areas, const char *type, int64_t order);
 bool xlsx_read_looks(Package *package, const char *theme, const char *styles,
                      XlsxLooks *looks);
 void xlsx_free_looks(XlsxLooks *looks);

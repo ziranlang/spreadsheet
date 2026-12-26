@@ -178,6 +178,7 @@ typedef struct {
   Sizes *rows, *columns;
   Merges *merges;
   Objects *objects;
+  struct Visual *visuals;
   const struct Pivot *pivots;
   bool incomplete_pivots;
 } Sheet;
@@ -312,7 +313,8 @@ struct Workbook {
   Arena arena;
   Arena answers;
   /* Immutable pivot layouts shared by sheet copies and undo states. */
-  Arena pivot_storage;
+  Arena pivot_storage, visual_storage;
+  uint64_t visual_generation;
   bool has_pivots, pivot_formulas;
   /* What WORKBOOK_RESULTS limits: the calculated texts of all cells and snapshots. */
   size_t result_bytes;
@@ -449,6 +451,8 @@ Sheet *workbook_new_sheet(Workbook *book, const char *name);
 bool workbook_append_sheet(Workbook *book, Sheet *sheet);
 bool workbook_pivot(void *state, const FormulaArea *table, const Value *measure,
                     const Value *pairs, int count, int32_t *row, int32_t *column);
+void workbook_shift_visuals(Workbook *book, Sheet *sheet, const FormulaEdit *edit);
+bool workbook_shift_ends(const FormulaEdit *edit, int32_t limit, int32_t *first, int32_t *last);
 void workbook_start_pivots(Workbook *book);
 void workbook_follow_pivots(Workbook *book, int32_t at, const char *old,
                             const char *name, const FormulaEdit *edit);

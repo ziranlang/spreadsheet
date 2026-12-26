@@ -114,6 +114,12 @@ export interface MergeRange {
 }
 
 export interface CellStyle {
+  dataBarRgba: number;
+  dataBarStart: number;
+  dataBarEnd: number;
+  iconSet: string;
+  iconIndex: number;
+  hideValue: boolean;
   bgRgba: number;
   fgRgba: number;
   hasBg: boolean;

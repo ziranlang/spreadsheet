@@ -673,12 +673,11 @@ static void read_condition(SheetInput *of, const char *areas) {
     for (int at = 0; word && at < 8; at++) {
       code = strcmp(operators[at], word) ? code : at;
     }
-  } else if (!strcmp(type, "colorScale")) {
-    in->book->xlsx_omissions |= OMIT_COLOR_SCALE;
-  } else if (!strcmp(type, "dataBar")) {
-    in->book->xlsx_omissions |= OMIT_DATA_BAR;
-  } else if (!strcmp(type, "iconSet")) {
-    in->book->xlsx_omissions |= OMIT_ICON_SET;
+  } else if (!strcmp(type, "colorScale") || !strcmp(type, "dataBar") || !strcmp(type, "iconSet")) {
+    if (!xlsx_visual(in->package, &in->looks, of->sheet, areas, type, order)) {
+      in->book->xlsx_omissions |= !strcmp(type,"colorScale") ? OMIT_COLOR_SCALE : !strcmp(type,"dataBar") ? OMIT_DATA_BAR : OMIT_ICON_SET;
+    }
+    return;
   } else {
     code = CONDITION_FORMULA;
   }
