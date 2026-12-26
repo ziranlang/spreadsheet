@@ -253,7 +253,7 @@ static void read_borders(Input *in, WorkbookLook *look) {
   }
 }
 
-static const WorkbookLook *read_style(Input *in) {
+static const WorkbookLook *read_style(Input *in, const WorkbookArea *area) {
   WorkbookLook look = in->book->plain;
   look.align = (uint8_t)word_value(aligns, attribute(in, "HAlign"), look.align);
   look.vertical =
@@ -288,6 +288,11 @@ static const WorkbookLook *read_style(Input *in) {
     }
   }
   look.rules = rules.length ? workbook_text(in->book, rules.text, rules.length) : NULL;
+  const int32_t *ends = in->ends[in->book->sheet_count];
+  if (workbook_area_valid(area)) {
+    look.rules = workbook_rule_grid(in->book, look.rules, area->top, area->left,
+                                    ends[0] + 1, ends[1] + 1);
+  }
   bool good =
       !rules.failed && look.format && look.font && (!rules.length || look.rules);
   xml_free(&rules);
@@ -314,7 +319,7 @@ static void read_styles(Input *in, Sheet *sheet) {
     int region = in->xml->depth;
     while (xml_child(in->xml, region)) {
       if (named(in, "Style")) {
-        const WorkbookLook *look = read_style(in);
+        const WorkbookLook *look = read_style(in, &area);
         if (look && workbook_area_valid(&area)) {
           loader_paint(in->loader, &paints, &area, look);
         }

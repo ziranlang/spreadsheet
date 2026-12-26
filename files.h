@@ -202,6 +202,9 @@ void gnumeric_put_check(Loader *loader, XmlText *out, const Check *check,
                         const WorkbookArea *first);
 
 /* The rows and columns of the sheet that references in rules wrap around. */
+const char *workbook_rule_grid(Workbook *book, const char *rules, int32_t top,
+                               int32_t left, int32_t rows, int32_t columns);
+
 enum { RULE_ROWS = 1048576, RULE_COLUMNS = WORKBOOK_COLUMNS };
 
 /* <gnm:NAME> with a formula that starts with "=", counted from A1 in place of ROW and

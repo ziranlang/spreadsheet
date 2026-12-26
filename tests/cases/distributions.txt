@@ -86,3 +86,37 @@ B5	25
 B6	#DIV/0!
 B7	#NUM!
 B8	#DIV/0!
+# Regression, probability, matrix, database and engineering calculations.
+new
+set A1	Key
+set B1	Value
+set A2	1
+set A3	2
+set A4	3
+set B2	3
+set B3	5
+set B4	7
+set E1	Key
+set E2	>1
+set C1	=FORECAST(5,B2:B4,A2:A4)
+set C2	=DSUM(A1:B4,"Value",E1:E2)
+set C3	=DEC2HEX(255)
+set C4	=MDETERM(A2:B3)
+set C5	=BINOMDIST(1,2,0.5,TRUE)*100
+C1	11
+C2	12
+C3	FF
+C4	-1
+C5	75
+save gnumeric
+C2	12
+C4	-1
+save ods
+C1	11
+C2	12
+C3	FF
+C4	-1
+C5	75
+set B3	6
+C2	13
+C4	0

@@ -14,6 +14,7 @@ typedef struct {
   /* References in the rules of cells count from A1. This is where the first cell with
      them stood and where it stands now. */
   bool rules;
+  int32_t source_rows, source_columns;
   int32_t top, left, next_top, next_left;
   /* Whether the page breaks being read lie between rows. */
   bool break_rows;
@@ -39,12 +40,13 @@ static bool follow_formula(Follower *follower, const char *text, size_t length,
   formula_append(&source, text, length);
   FormulaTree *tree = source.failed ? NULL : formula_parse(source.text, source.length);
   if (tree && follower->rules) {
-    formula_wrap(tree, follower->top, follower->left, RULE_ROWS, RULE_COLUMNS, &placed);
+    formula_wrap(tree, follower->top, follower->left, follower->source_rows,
+                 follower->source_columns, &placed);
     formula_tree_free(tree);
     tree = placed.failed ? NULL : formula_parse(placed.text, placed.length);
   }
   bool changed = false;
-  if (tree) {
+  if (tree && (follower->edit || follower->old)) {
     changed = follower->edit
                   ? formula_shift(tree, follower->edit, follower->local, &next)
                   : formula_rename_sheet(
@@ -173,6 +175,25 @@ static const char *follow_elements(Follower *follower, const char *elements) {
   return kept ? kept : elements;
 }
 
+/* Relative references in Gnumeric conditions are offsets from A1 modulo
+ * the original sheet dimensions. Resolve them at the region origin before
+ * storing offsets in the workbook's coordinate system. */
+const char *workbook_rule_grid(Workbook *book, const char *rules, int32_t top,
+                               int32_t left, int32_t rows, int32_t columns) {
+  if (!rules || (rows == RULE_ROWS && columns == RULE_COLUMNS) ||
+      !strstr(rules, "Expression")) {
+    return rules;
+  }
+  Follower follower = {0};
+  follower.book = book;
+  follower.rules = true;
+  follower.top = follower.next_top = top;
+  follower.left = follower.next_left = left;
+  follower.source_rows = rows;
+  follower.source_columns = columns;
+  return follow_elements(&follower, rules);
+}
+
 static bool any_of(const char *text, const char *first, const char *second) {
   return text && (strstr(text, first) || strstr(text, second));
 }
@@ -240,6 +261,8 @@ static void follow_rules(Follower *follower, int32_t at) {
   memset(&changes, 0, sizeof changes);
   changes.follower = *follower;
   changes.follower.rules = true;
+  changes.follower.source_rows = RULE_ROWS;
+  changes.follower.source_columns = RULE_COLUMNS;
   look_regions(book, book->sheets[at]->looks, WORKBOOK_ROWS, meet_rules, &changes);
   Sheet *sheet = changes.count && !book->failed ? workbook_edit(book, at) : NULL;
   for (int32_t i = 0; sheet && i < changes.count && !book->failed; i++) {
