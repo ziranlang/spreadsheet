@@ -18,18 +18,21 @@ def benchmark(folder):
     cc = os.environ.get('CC', 'cc')
     subprocess.run([cc, '-std=c99', '-O2', HERE / 'pivots.c', *run.SOURCES, '-lm', '-o', tool],
                    check=True)
-    print('fixture format import_us save_us reopen_us edit_us bytes')
-    for name in ('ordered', 'reversed', 'grouped'):
+    print('fixture format import_us save_us reopen_us edit_us refresh_us bytes')
+    for name in ('ordered', 'reversed', 'grouped', '4096-rows'):
         path = folder / f'{name}.xlsx'
         grouped = name == 'grouped'
+        repeats = 1024 if name == '4096-rows' else 1
         if grouped:
             pivot_layouts.write_report(path)
         else:
-            pivots.write_book(path, name == 'reversed', 'present' if name == 'reversed' else None)
+            pivots.write_book(path, name == 'reversed', 'present' if name == 'reversed' else None,
+                              repeats=repeats)
         for i, fmt in enumerate(('gnumeric', 'ods')):
-            output = subprocess.check_output([tool, path, str(i), str(int(grouped)), '32'], text=True)
+            output = subprocess.check_output([tool, path, str(i), str(int(grouped)), '32',
+                                              str(repeats)], text=True)
             rows = [list(map(float, row.split())) for row in output.splitlines()]
-            assert len(rows) == 32 and all(len(row) == 5 for row in rows)
+            assert len(rows) == 32 and all(len(row) == 6 for row in rows)
             medians = [statistics.median(col) for col in zip(*rows[1:])]
             print(name, fmt, *medians[:-1], int(medians[-1]))
 

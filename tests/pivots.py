@@ -30,25 +30,28 @@ CASES = [
 ]
 
 
-def sheet_data():
+def sheet_data(repeats=1):
     grid = [('Sum of Sales', 'Tea', 'Coffee', 'Grand Total'),
             ('North', 10, 20, 30), ('South', 30, 40, 70), ('Grand Total', 40, 60, 100)]
     source = [('Region', 'Product', 'Sales'), ('North', 'Tea', 10), ('North', 'Coffee', 20),
               ('South', 'Tea', 30), ('South', 'Coffee', 40)]
+    expanded = source[:1] + source[1:] * repeats
     rows = []
-    for i, (args, _) in enumerate(CASES, 1):
+    for i in range(1, max(len(CASES), len(expanded)) + 1):
         cells = []
-        for columns, values, scale in [('ABCD', grid, 1), ('FGHI', grid, 10),
-                                       ('KLMN', grid, 1), ('RST', source, 1), ('VWX', source, 10)]:
+        for columns, values, scale in [('ABCD', grid, repeats), ('FGHI', grid, 10),
+                                       ('KLMN', grid, 1), ('RST', expanded, 1), ('VWX', source, 10)]:
             if i <= len(values):
                 for column, value in zip(columns, values[i - 1]):
                     cells.append((column, cell(f'{column}{i}', value * scale if isinstance(value, int) else value)))
-        cells.append(('P', f'<c r="P{i}"><f>GETPIVOTDATA({args})</f></c>'))
+        if i <= len(CASES):
+            args, _ = CASES[i - 1]
+            cells.append(('P', f'<c r="P{i}"><f>GETPIVOTDATA({args})</f></c>'))
         rows.append(f'<row r="{i}">' + ''.join(xml for _, xml in sorted(cells)) + '</row>')
     return ''.join(rows)
 
 
-def write_book(path, reverse, records=None, source_sheet="S", subtotal="sum"):
+def write_book(path, reverse, records=None, source_sheet="S", subtotal="sum", repeats=1):
     # Changing shared-item order must not change the displayed axis order.
     first, second = (1, 0) if reverse else (0, 1)
     fields = ''
@@ -79,9 +82,9 @@ def write_book(path, reverse, records=None, source_sheet="S", subtotal="sum"):
                      '</pivotCaches></workbook>')
         out.writestr('xl/_rels/workbook.xml.rels', relations(*links))
         out.writestr('xl/s.xml', f'<worksheet {spaces}><sheetViews><sheetView workbookViewId="0"/>'
-                     f'</sheetViews><sheetData>{sheet_data()}</sheetData></worksheet>')
+                     f'</sheetViews><sheetData>{sheet_data(repeats)}</sheetData></worksheet>')
         out.writestr('xl/_rels/s.xml.rels', relations(('pivotTable', 'p1.xml'), ('pivotTable', 'p2.xml')))
-        for i, (location, source) in enumerate([('A1:D4', 'R1:T5'), ('F1:I4', 'V1:X5')], 1):
+        for i, (location, source) in enumerate([('A1:D4', f'R1:T{1 + 4 * repeats}'), ('F1:I4', 'V1:X5')], 1):
             out.writestr(f'xl/_rels/p{i}.xml.rels', relations(('pivotCacheDefinition', f'cache{i}.xml')))
             owner = source_sheet if i == 1 else "S"
             attrs = 'saveData="0"'
