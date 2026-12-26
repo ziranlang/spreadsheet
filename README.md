@@ -62,4 +62,9 @@ it with the system compiler and its sanitizers. The tests calculate, undo, save,
 open documents, among them files made to use up memory. `tests/values.py` runs the same
 cases and documents on ZX, as native code and in Chromium and compares every result.
 
+`python3 tests/pivots.py` checks the exported XML, lookups and omission warnings.
+`python3 tests/pivot_reopen.py --engine zx --engine native --engine web` runs the
+public editor API on the same synthetic pivot reports. See the [pivot benchmarks](tests/benchmarks/README.md)
+for timings and the command to reproduce them.
+
 All documents in `tests` are made up.
