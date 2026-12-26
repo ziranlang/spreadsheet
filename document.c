@@ -995,7 +995,7 @@ static bool put_cell(Workbook *book, int32_t at, Sheet *sheet, int32_t row,
   WorkbookArea area = {row, column, row, column};
   FilterRows *before = workbook_filter_rows(book, at, &area);
   if (!workbook_store(book, &sheet->cells, row, column, cell)) {
-    free(before);
+    workbook_drop_filters(before);
     return false;
   }
   workbook_touch(book, at, row, column);

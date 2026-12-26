@@ -1961,7 +1961,10 @@ static void read_ranges(Input *in) {
           workbook_find_sheet(in->book, name.text ? name.text : "", name.length);
       if (sheet >= 0) {
         XmlText *out = &in->filters[sheet];
-        xml_put(out, "<gnm:Filter Area=\"");
+        xml_put(out, "<gnm:Filter");
+        if (xml_true(xml_get(in->xml,FILTER_XML,"partial"),false))
+          xml_put_attribute(out,"zf:partial","1");
+        xml_put(out, " Area=\"");
         put_area(out, &area);
         bool has_fields = false;
         while (xml_child(in->xml, depth + 1)) {

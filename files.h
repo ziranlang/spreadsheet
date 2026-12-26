@@ -196,7 +196,7 @@ bool filter_extension(XmlText *out, XmlReader *xml, int width);
 bool filter_choice(Workbook *book, FilterField *field, const char *value, bool numeric);
 extern const char *const filter_ops[6][3];
 void gnumeric_put_field(XmlText *out, const FilterField *field);
-void gnumeric_put_filter(XmlText *out, const WorkbookArea *area, const XmlText *fields);
+void gnumeric_put_filter(XmlText *out, const WorkbookArea *area, const XmlText *fields, bool partial);
 /* A link to an ADDRESS, a PLACE in it or, without an address, in this document. Writes
  * nothing when both are missing. */
 void gnumeric_put_link(XmlText *out, const char *address, const char *place,

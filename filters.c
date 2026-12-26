@@ -5,7 +5,8 @@
  * times may have been manually hidden. Never unhide it because of an edit.
  * The criteria are the same normalized XML that the two writers consume. */
 struct FilterRows {
-  int32_t first, last;
+  FilterRows *next;
+  int32_t sheet, first, last;
   unsigned char hidden[];
 };
 
@@ -406,57 +407,134 @@ static bool apply_field(Workbook *book, int sheet, WorkbookArea area, XmlReader 
   return blank || terms;
 }
 
-FilterRows *workbook_filter_rows(Workbook *book, int sheet,
-                                 const WorkbookArea *change) {
-  const char *after = book->sheets[sheet]->after;
-  if (!after || !strstr(after, "<gnm:Filter ") || book->failed ||
-      (book->xlsx_omissions & OMIT_FILTER)) {
-    return NULL;
+/* A formula on a filtered sheet can depend on any other sheet. Track this
+ * conservatively so unrelated edits in ordinary documents never parse XML. */
+static bool contains_formula(const Sheet *sheet, const WorkbookArea *area) {
+  Cursor cursor = workbook_cursor(&sheet->cells, area);
+  for (Cell *cell; (cell = workbook_next(&cursor));) {
+    if (cell->formula) {
+      return true;
+    }
   }
+  return false;
+}
+
+void workbook_start_filters(Workbook *book) {
+  for (int i = 0; i < book->sheet_count; i++) {
+    Sheet *s = book->sheets[i];
+    s->filtered = s->after && strstr(s->after, "<gnm:Filter ");
+    if (s->filtered) {
+      book->has_filters = true;
+      s->filter_formulas = contains_formula(s, NULL);
+    }
+  }
+}
+
+void workbook_drop_filters(FilterRows *rows) {
+  while (rows) {
+    FilterRows *next = rows->next;
+    free(rows);
+    rows = next;
+  }
+}
+
+/* Capture one sheet at a time. Intersect overlapping criteria by row, even
+ * when they belong to separate side-by-side Excel tables. */
+static FilterRows *sheet_filters(Workbook *book, int sheet, int first, int last) {
+  const char *after = book->sheets[sheet]->after;
   XmlReader *xml = workbook_obtain(book, sizeof *xml);
   if (!xml) {
     return NULL;
   }
   XmlText store = {0};
   gnumeric_open(xml, &store, after);
-  FilterRows *rows = NULL;
+  int lo = WORKBOOK_ROWS, hi = -1;
   while (xml_child(xml, 1)) {
     if (!xml_is(xml, GNUMERIC, "Filters")) {
       continue;
     }
     while (xml_child(xml, 2)) {
-      WorkbookArea area;
+      WorkbookArea a;
       if (!xml_is(xml, GNUMERIC, "Filter") ||
-          !read_area(filter_attr(xml, "Area"), &area) ||
-          !workbook_areas_meet(change, &area) || change->bottom <= area.top) {
+          !read_area(filter_attr(xml, "Area"), &a) || a.top >= last ||
+          a.bottom < first) {
         continue;
       }
-      bool rank = strstr(after, "Type=\"bucket\"") || strstr(after, "<zf:rule ");
-      int first = rank || change->top <= area.top ? area.top + 1 : change->top,
-          last = rank || change->bottom > area.bottom ? area.bottom : change->bottom;
-      if (first > last) {
-        continue;
+      if (a.top + 1 < lo) {
+        lo = a.top + 1;
       }
-      if (rows) {
-        free(rows);
-        rows = NULL;
-        goto done;
-      }
-      rows = workbook_obtain(book, sizeof *rows + (size_t)(last - first + 1));
-      if (!rows) {
-        goto done;
-      }
-      rows->first = first;
-      rows->last = last;
-      while (xml_child(xml, 3)) {
-        if (!apply_field(book, sheet, area, xml, rows)) {
-          free(rows);
-          rows = NULL;
-          goto done;
-        }
+      if (a.bottom > hi) {
+        hi = a.bottom;
       }
     }
   }
+  xml_finish(xml);
+  if (lo < first) {
+    lo = first;
+  }
+  if (hi > last) {
+    hi = last;
+  }
+  if (lo > hi) {
+    xml_free(&store);
+    free(xml);
+    return NULL;
+  }
+  FilterRows *rows = workbook_obtain(book, sizeof *rows + (size_t)(hi - lo + 1));
+  if (!rows) {
+    xml_free(&store);
+    free(xml);
+    return NULL;
+  }
+  rows->sheet = sheet;
+  rows->first = lo;
+  rows->last = hi;
+  gnumeric_open(xml, &store, after);
+  while (xml_child(xml, 1)) {
+    if (!xml_is(xml, GNUMERIC, "Filters")) {
+      continue;
+    }
+    while (xml_child(xml, 2)) {
+      WorkbookArea a;
+      if (!xml_is(xml, GNUMERIC, "Filter") ||
+          !read_area(filter_attr(xml, "Area"), &a) || a.top >= hi || a.bottom < lo) {
+        continue;
+      }
+      int start = a.top + 1 > lo ? a.top + 1 : lo, end = a.bottom < hi ? a.bottom : hi;
+      if (start > end) {
+        continue;
+      }
+      /* A skipped criterion may still hide any of these rows. Freeze only
+       * that span, leaving independent filters on other rows and sheets live. */
+      if (xml_true(xml_get(xml, FILTER_XML, "partial"), false)) {
+        memset(rows->hidden + (start - lo), 1, (size_t)(end-start+1));
+        continue;
+      }
+      FilterRows *part =
+          workbook_obtain(book, sizeof *part + (size_t)(end - start + 1));
+      if (!part) {
+        goto fail;
+      }
+      part->first = start;
+      part->last = end;
+      while (xml_child(xml, 3)) {
+        if (!apply_field(book, sheet, a, xml, part)) {
+          free(part);
+          goto fail;
+        }
+      }
+      for (int i = start; i <= end; i++) {
+        rows->hidden[i - lo] |= part->hidden[i - start];
+      }
+      free(part);
+    }
+  }
+  if (!xml->problem && !store.failed) {
+    goto done;
+  }
+fail:
+  free(rows);
+  rows = NULL;
 done:
   xml_finish(xml);
   free(xml);
@@ -464,19 +542,42 @@ done:
   return rows;
 }
 
-void workbook_refilter(Workbook *book, int at, const WorkbookArea *change,
-                       FilterRows *before) {
-  if (!before) {
-    return;
+FilterRows *workbook_filter_rows(Workbook *book, int at, const WorkbookArea *change) {
+  if (!book->has_filters || book->failed) {
+    return NULL;
   }
-  book->visual_generation++;
-  FilterRows *after = workbook_filter_rows(book, at, change);
+  FilterRows *head = NULL;
+  for (int i = 0; i < book->sheet_count; i++) {
+    Sheet *sheet = book->sheets[i];
+    if (!sheet->filtered || !sheet->after) {
+      continue;
+    }
+    bool indirect = sheet->filter_formulas || sheet->visuals || sheet->pivots;
+    if (i != at && !indirect) {
+      continue;
+    }
+    bool all = indirect || strstr(sheet->after, "Type=\"bucket\"") ||
+               strstr(sheet->after, "<zf:rule ");
+    FilterRows *rows = sheet_filters(book, i, all ? 0 : change->top,
+                                     all ? WORKBOOK_ROWS - 1 : change->bottom);
+    if (rows) {
+      rows->next = head;
+      head = rows;
+    }
+  }
+  return head;
+}
+
+static void update_rows(Workbook *book, FilterRows *before, FilterRows *after) {
   if (after && before->first == after->first && before->last == after->last) {
     size_t n = (size_t)(after->last - after->first + 1);
     if (memcmp(before->hidden, after->hidden, n)) {
       /* Merge the changed visibility with existing height and outline runs in
        * one pass, even when a paste alternates matching and rejected rows. */
-      Sheet *sheet = book->sheets[at];
+      Sheet *sheet = workbook_edit(book, before->sheet);
+      if (!sheet) {
+        return;
+      }
       Sizes *old = sheet->rows, *next = NULL;
       int count = old ? old->count : 0, i = 0;
       int r = 0;
@@ -534,6 +635,24 @@ void workbook_refilter(Workbook *book, int at, const WorkbookArea *change,
       }
     }
   }
-  free(before);
-  free(after);
+}
+
+void workbook_refilter(Workbook *book, int at, const WorkbookArea *change,
+                       FilterRows *before) {
+  Sheet *sheet = book->sheets[at];
+  if (sheet->filtered && !sheet->filter_formulas && contains_formula(sheet, change)) {
+    sheet->filter_formulas = true;
+  }
+  if (!before) {
+    return;
+  }
+  book->visual_generation++;
+  for (FilterRows *p = before; p && !book->failed; p = p->next) {
+    FilterRows *after = sheet_filters(book, p->sheet, p->first, p->last);
+    if (!book->failed) {
+      update_rows(book, p, after);
+    }
+    free(after);
+  }
+  workbook_drop_filters(before);
 }

@@ -376,6 +376,7 @@ void workbook_start(Workbook *book) {
   book->edits = 0;
   workbook_keep_results(book);
   workbook_start_pivots(book);
+  workbook_start_filters(book);
   book->revision = 0;
 }
 

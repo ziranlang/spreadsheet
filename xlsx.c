@@ -1066,6 +1066,7 @@ static void read_filter(SheetInput *of) {
   Input *in = of->in;
   WorkbookArea area;
   bool valid = read_area(attribute(in, "ref"), &area);
+  bool partial = false;
   XmlText fields = {0};
   while (xml_child(in->xml, 2)) {
     if (!named(in, "filterColumn")) {
@@ -1078,13 +1079,14 @@ static void read_filter(SheetInput *of) {
     }
     if (!valid || field.index < 0 || field.index > area.right - area.left ||
         !read_criteria(in, &field) || xml_child(in->xml, 3)) {
+      partial = true;
       in->book->xlsx_omissions |= OMIT_FILTER;
     } else {
       gnumeric_put_field(&fields, &field);
     }
   }
   if (valid) {
-    gnumeric_put_filter(&of->after, &area, &fields);
+    gnumeric_put_filter(&of->after, &area, &fields, partial);
   }
   xml_free(&fields);
 }

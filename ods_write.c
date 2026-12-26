@@ -1339,6 +1339,7 @@ static void put_view(OdsOutput *out, XmlText *to, XmlText *filters, int32_t inde
   XmlReader *xml = out->xml;
   WorkbookArea top = {0, 0, 0, 0}, first = top, rest = top, area;
   int64_t row = 0, column = 0;
+  int filter_number = 0;
   bool frozen = false;
   gnumeric_open(xml, &out->store, sheet->after ? sheet->after : "");
   while (xml_child(xml, 1)) {
@@ -1362,12 +1363,14 @@ static void put_view(OdsOutput *out, XmlText *to, XmlText *filters, int32_t inde
         char name[40];
         XmlText target = nothing;
         const WorkbookArea last = {area.bottom, area.right, area.bottom, area.right};
-        snprintf(name, sizeof name, "__Anonymous_Sheet_DB__%d", (int)index);
+        snprintf(name, sizeof name, "__Anonymous_Sheet_DB__%d_%d", (int)index, filter_number++);
         put_address(&target, sheet->name, area.top, area.left);
         xml_put(&target, ":.");
         put_area(&target, &last);
         xml_put(filters, "<table:database-range");
         xml_put_attribute(filters, "table:name", name);
+        if (xml_true(xml_get(xml,FILTER_XML,"partial"),false))
+          xml_put_attribute(filters,"zf:partial","1");
         xml_put_attribute(filters, "table:target-range-address", target.text);
         xml_put(filters, " table:display-filter-buttons=\"true\">");
         XmlText fields = nothing;

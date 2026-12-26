@@ -34,10 +34,16 @@ def write(path):
             'SUM(Sales[Price])', 'SUM(sales[[#Data],[Units]:[Price]])',
             'SUM(Sales[[#Totals],[Price]])', 'SUM(Prices)', 'SUM(Sales)',
             'SUM(Sales[[#Headers],[Units]])', 'SUM(Sales[[#All],[Price]])',
-            '"Sales[Price]"', 'SUM(Sales[Gross amount])', 'SUM(Sales[Tax \'#])']]))
-        out.writestr('xl/data.xml', worksheet([[100, 200, 0, 0], [2, 5, '[@Units]*[@Price]', 1],
+            '"Sales[Price]"', 'SUM(Sales[Gross amount])', 'SUM(Sales[Tax \'#])', 2], [1]]).replace('</worksheet>',
+                     '<autoFilter ref="A1:B2"><filterColumn colId="0"><filters><filter val="1"/>'
+                     '</filters></filterColumn><filterColumn colId="1"><dynamicFilter type="unknown"/>'
+                     '</filterColumn></autoFilter></worksheet>'))
+        out.writestr('xl/data.xml', worksheet([[100, 200, 0, 0], ['Main!K1', 5, '[@Units]*[@Price]', 1],
                                                [3, 7, 'Sales[[#This Row],[Units]]*[@[Price]]', 2],
-                                               [5, 12, 31, 3]]))
+                                               [5, 12, 31, 3]]).replace('</worksheet>',
+                     '<autoFilter ref="B1:B3"><filterColumn colId="0"><customFilters>'
+                     '<customFilter operator="lessThan" val="20"/></customFilters>'
+                     '</filterColumn></autoFilter></worksheet>'))
         out.writestr('xl/_rels/data.xml.rels', relations(('table', 'sales.xml')))
         out.writestr('xl/sales.xml', f'<table xmlns="{SHEET}" name="Sales" displayName="Sales" '
                      'ref="A1:D4" totalsRowCount="1"><autoFilter ref="A1:D3">'

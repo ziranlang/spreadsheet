@@ -20,7 +20,15 @@ static void check(Workbook *book) {
   }
   WorkbookStep *step = workbook_snapshot(book);
   assert(step);
+  assert(workbook_set_cell(book, 0, 1, 0, "2", 1));
+  assert(!workbook_hidden(book, 0, true, 1));
+  assert(workbook_set_cell(book, 0, 0, 10, "7", 1));
+  assert(workbook_hidden(book, 1, true, 1));
+  assert(workbook_set_cell(book, 1, 1, 1, "25", 2));
+  assert(workbook_set_cell(book, 0, 0, 10, "2", 1));
+  assert(workbook_hidden(book, 1, true, 1));
   assert(workbook_set_cell(book, 1, 1, 1, "9", 1));
+  assert(!workbook_hidden(book, 1, true, 1));
   expect(book, 0, "16");
   expect(book, 3, "16");
   expect(book, 8, "39");
@@ -28,6 +36,7 @@ static void check(Workbook *book) {
   assert(workbook_hidden(book, 1, true, 1));
   assert(workbook_restore(book, step));
   workbook_step_free(book, step);
+  assert(!workbook_hidden(book, 1, true, 1));
   expect(book, 8, "31");
 }
 

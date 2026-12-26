@@ -1125,8 +1125,10 @@ void gnumeric_put_field(XmlText *out, const FilterField *field) {
   xml_put(out, "/>");
 }
 
-void gnumeric_put_filter(XmlText *out, const WorkbookArea *area, const XmlText *fields) {
-  xml_put(out, "<gnm:Filters><gnm:Filter Area=\"");
+void gnumeric_put_filter(XmlText *out, const WorkbookArea *area, const XmlText *fields, bool partial) {
+  xml_put(out, "<gnm:Filters><gnm:Filter");
+  if (partial) xml_put_attribute(out, "zf:partial", "1");
+  xml_put(out, " Area=\"");
   put_area(out, area);
   if (fields->length) {
     xml_put(out, "\">");

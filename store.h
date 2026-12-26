@@ -178,6 +178,7 @@ typedef struct {
   Sizes *rows, *columns;
   Merges *merges;
   Objects *objects;
+  bool filtered, filter_formulas;
   struct Visual *visuals;
   const struct Pivot *pivots;
   bool incomplete_pivots;
@@ -315,7 +316,7 @@ struct Workbook {
   /* Immutable pivot layouts shared by sheet copies and undo states. */
   Arena pivot_storage, visual_storage;
   uint64_t visual_generation;
-  bool has_pivots, pivot_formulas;
+  bool has_pivots, pivot_formulas, has_filters;
   /* What WORKBOOK_RESULTS limits: the calculated texts of all cells and snapshots. */
   size_t result_bytes;
   /* The last formula of workbook_chart_value. */
@@ -452,6 +453,8 @@ bool workbook_append_sheet(Workbook *book, Sheet *sheet);
 bool workbook_pivot(void *state, const FormulaArea *table, const Value *measure,
                     const Value *pairs, int count, int32_t *row, int32_t *column);
 typedef struct FilterRows FilterRows;
+void workbook_start_filters(Workbook *book);
+void workbook_drop_filters(FilterRows *rows);
 FilterRows *workbook_filter_rows(Workbook *book,int sheet,const WorkbookArea *change);
 void workbook_refilter(Workbook *book,int at,const WorkbookArea *change,FilterRows *before);
 void workbook_shift_visuals(Workbook *book, Sheet *sheet, const FormulaEdit *edit);
