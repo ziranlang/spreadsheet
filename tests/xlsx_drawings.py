@@ -17,7 +17,7 @@ def pixel():
             + chunk(b'IDAT', zlib.compress(b'\0\xff\0\0')) + chunk(b'IEND', b''))
 
 
-def document(path, drawing):
+def document(path, drawing, plots=""):
     spaces = f'xmlns="{SHEET}" xmlns:r="{OFFICE}"'
     with zipfile.ZipFile(path, 'w') as out:
         out.writestr('_rels/.rels', relations(('officeDocument', 'xl/workbook.xml')))
@@ -31,7 +31,10 @@ def document(path, drawing):
                      f'xmlns:r="{OFFICE}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
                      f'{drawing}</wsDr>')
         links = relations(('image', 'media/pixel.png'), ('image', 'media/pixel.png'),
-                          ('image', 'media/missing.png'), ('chart', 'media/pixel.png'))
+                          ('image', 'media/missing.png'), ('chart', 'media/pixel.png'),
+                          ('chart', 'chart.xml'))
+        out.writestr('xl/chart.xml', '<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+                     f'<chart><plotArea>{plots}</plotArea></chart></chartSpace>')
         out.writestr('xl/_rels/drawing.xml.rels', links.replace('Id="r2"', 'Id="r2" TargetMode="External"'))
         out.writestr('xl/media/pixel.png', pixel())
 
@@ -48,12 +51,32 @@ def shape(x, y, w, h, flip=''):
 
 
 def check(tool, path):
-    def read(body, warning=b''):
-        document(path, body)
+    def read(body, warning=b'', plots=''):
+        document(path, body, plots)
         actual = subprocess.check_output([tool, path, '--omissions'])
         assert actual == warning, actual
         data = subprocess.check_output([tool, path, path.with_suffix(".gnumeric")])
         return [line for line in data.splitlines() if line.startswith(b'object ')]
+
+    extended = ('<graphicFrame><a:graphic><a:graphicData>'
+                '<cx:chart xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" r:id="r5"/>'
+                '</a:graphicData></a:graphic></graphicFrame>')
+    alternate = ('<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+                 '<mc:Choice Requires="cx">{}</mc:Choice><mc:Fallback/></mc:AlternateContent>')
+    for body in (anchor(0, 0, 40, 40, extended), anchor(0, 0, 40, 40, alternate.format(extended)),
+                 alternate.format(anchor(0, 0, 40, 40, extended))):
+        assert read(body + anchor(0, 0, 30, 30, shape(0, 0, 30, 30)), b'chart\n') == read(
+            anchor(0, 0, 30, 30, shape(0, 0, 30, 30)))
+    classic = anchor(0, 0, 40, 40, extended.replace('http://schemas.microsoft.com/office/drawing/2014/chartex',
+                                                   'http://schemas.openxmlformats.org/drawingml/2006/chart'))
+    line = '<lineChart><ser><val><numRef><f>S!$A$1:$A$3</f></numRef></val></ser></lineChart>'
+    expected_line = read(classic, plots=line)
+    assert len(expected_line) == 1, expected_line
+    for chart in ('stockChart', 'surfaceChart', 'surface3DChart'):
+        assert not read(classic, b'chart\n', f'<{chart}/>')
+        assert read(classic, b'chart\n', f'<{chart}/>' + line) == expected_line
+    for index in (1, 2, 6):
+        assert not read(classic.replace('r5', f'r{index}'), b'chart\n')
 
     inner = ('<grpSp><grpSpPr><a:xfrm flipV="1"><a:off x="30" y="40"/><a:ext cx="80" cy="40"/>'
              '<a:chOff x="0" y="0"/><a:chExt cx="40" cy="20"/></a:xfrm></grpSpPr>'
@@ -86,4 +109,4 @@ if __name__ == '__main__':
     tool, = run.build([run.HERE / 'files.c'])
     with tempfile.TemporaryDirectory() as folder:
         check(tool, pathlib.Path(folder) / 'drawing.xlsx')
-    print('Synthetic XLSX group transforms and linked pictures passed')
+    print('Synthetic XLSX group transforms, linked pictures and chart diagnostics passed')

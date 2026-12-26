@@ -21,6 +21,8 @@ const XmlSpace xlsx_spaces[] = {
     {"http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing", "xdr", PLACES},
     {"http://schemas.openxmlformats.org/drawingml/2006/chart", "c", CHART},
     {"http://purl.oclc.org/ooxml/drawingml/chart", "c", CHART},
+    {"http://schemas.microsoft.com/office/drawing/2014/chartex", "cx", CHART_EX},
+    {"http://schemas.openxmlformats.org/markup-compatibility/2006", "mc", COMPAT},
     {"http://schemas.openxmlformats.org/package/2006/metadata/core-properties", "cp",
      CORE},
     {"http://purl.org/dc/elements/1.1/", "dc", CORE},

@@ -252,9 +252,30 @@ static void read_shape(Input *in, Shape *shape, Transform *t) {
 }
 
 /* The object of an anchor with everything in it. */
+/* ECMA-376 Part 3 AlternateContent can surround an anchor or its frame.
+ * Inspect skipped branches for charts without importing a substitute picture. */
+static bool drawing_child(Input *in, int depth) {
+  while (xml_child(in->xml, depth)) {
+    if (!xml_is(in->xml, COMPAT, "AlternateContent")) {
+      return true;
+    }
+    while (in->xml->depth > depth) {
+      XmlEvent event = xml_next(in->xml);
+      if (event == XML_FAILED || event == XML_END) {
+        return false;
+      }
+      if (event == XML_OPEN &&
+          (xml_is(in->xml, CHART_EX, "chart") || xml_is(in->xml, CHART, "chart"))) {
+        in->book->xlsx_omissions |= OMIT_CHART;
+      }
+    }
+  }
+  return false;
+}
+
 static void read_content(Input *in, Shape *shape, Transform *t) {
   int depth = in->xml->depth;
-  while (xml_child(in->xml, depth)) {
+  while (drawing_child(in, depth)) {
     if (in_place(in, "cNvPr")) {
       shape->name = keep(in->book, attribute(in->xml, "name"));
     } else if (in_place(in, "spPr")) {
@@ -281,10 +302,16 @@ static void read_content(Input *in, Shape *shape, Transform *t) {
       for (int at = 0; at < 4; at++) {
         shape->cut[at] = (double)xml_integer(attribute(in->xml, sides[at]), 0) / 100000;
       }
+    } else if (xml_is(in->xml, CHART_EX, "chart")) {
+      in->book->xlsx_omissions |= OMIT_CHART;
     } else if (xml_is(in->xml, CHART, "chart")) {
       const char *id = xml_get(in->xml, OFFICE_RELATIONS, "id");
       const Relation *relation = xlsx_relation(&in->relations, id);
-      shape->chart = relation && !relation->external ? relation->target : NULL;
+      if (relation && !relation->external && !strcmp(relation->type, "chart")) {
+        shape->chart = relation->target;
+      } else {
+        in->book->xlsx_omissions |= OMIT_CHART;
+      }
     } else if (in_place(in, "nvPicPr") || in_place(in, "nvSpPr") ||
                in_place(in, "nvCxnSpPr") || in_place(in, "nvGraphicFramePr") ||
                in_place(in, "blipFill") || in_drawing(in, "graphic") ||
@@ -361,7 +388,7 @@ static void read_group(Input *in, const Mapping *parent, const Anchor *anchor) {
   int before = in->objects->count;
   Mapping map = {0};
   bool valid = false;
-  while (xml_child(in->xml, depth)) {
+  while (drawing_child(in, depth)) {
     if (in_place(in, "grpSpPr")) {
       Transform t = {0};
       while (xml_child(in->xml, depth + 1)) {
@@ -412,7 +439,7 @@ static void read_anchor(Input *in) {
   Anchor anchor;
   memset(&anchor, 0, sizeof anchor);
   int depth = in->xml->depth;
-  while (xml_child(in->xml, depth)) {
+  while (drawing_child(in, depth)) {
     if (in_place(in, "from")) {
       anchor.from = true;
       read_corner(in, &anchor.row, &anchor.column, &anchor.left, &anchor.top);
@@ -450,7 +477,7 @@ bool xlsx_read_drawing(Package *package, const XlsxLooks *looks, const char *par
   in.pictures = pictures;
   xlsx_relations(package, part, &in.relations);
   if (package_open(package, part, xlsx_spaces)) {
-    while (!in.book->failed && xml_child(in.xml, 1)) {
+    while (!in.book->failed && drawing_child(&in, 1)) {
       if (in_place(&in, "twoCellAnchor") || in_place(&in, "oneCellAnchor") ||
           in_place(&in, "absoluteAnchor")) {
         read_anchor(&in);

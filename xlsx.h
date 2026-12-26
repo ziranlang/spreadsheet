@@ -6,7 +6,17 @@
 
 #include "files.h"
 
-enum { MAIN = 1, OFFICE_RELATIONS, PACKAGE_RELATIONS, DRAWING, PLACES, CHART, CORE };
+enum {
+  MAIN = 1,
+  OFFICE_RELATIONS,
+  PACKAGE_RELATIONS,
+  DRAWING,
+  PLACES,
+  CHART,
+  CORE,
+  CHART_EX,
+  COMPAT
+};
 
 extern const XmlSpace xlsx_spaces[];
 typedef struct XlsxTable XlsxTable;

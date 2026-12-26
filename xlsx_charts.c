@@ -305,8 +305,7 @@ static const struct {
                   {"pieChart", CHART_PIE},         {"pie3DChart", CHART_PIE},
                   {"ofPieChart", CHART_PIE},       {"doughnutChart", CHART_RING},
                   {"scatterChart", CHART_SCATTER}, {"bubbleChart", CHART_BUBBLES},
-                  {"radarChart", CHART_RADAR},     {"stockChart", CHART_LINES},
-                  {"surfaceChart", CHART_LINES},   {"surface3DChart", CHART_LINES}};
+                  {"radarChart", CHART_RADAR}};
 
 static void read_plot(Input *in, WorkbookChartKind kind) {
   int32_t at = in->chart->count;
@@ -434,6 +433,11 @@ static void read_plots(Input *in) {
   while (!in->book->failed && xml_child(in->xml, depth)) {
     if (named(in, "valAx") || named(in, "catAx") || named(in, "dateAx")) {
       read_axis(in);
+      continue;
+    }
+    if (named(in, "stockChart") || named(in, "surfaceChart") ||
+        named(in, "surface3DChart")) {
+      in->book->xlsx_omissions |= OMIT_CHART;
       continue;
     }
     for (size_t at = 0; at < sizeof plot_kinds / sizeof *plot_kinds; at++) {
