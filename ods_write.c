@@ -64,6 +64,7 @@ static const char spaces[] =
     " xmlns:chart=\"urn:oasis:names:tc:opendocument:xmlns:chart:1.0\""
     " xmlns:form=\"urn:oasis:names:tc:opendocument:xmlns:form:1.0\""
     " xmlns:script=\"urn:oasis:names:tc:opendocument:xmlns:script:1.0\""
+    " xmlns:zf=\"" FILTER_NAMESPACE "\""
     " xmlns:config=\"urn:oasis:names:tc:opendocument:xmlns:config:1.0\""
     " xmlns:meta=\"urn:oasis:names:tc:opendocument:xmlns:meta:1.0\""
     " xmlns:dc=\"http://purl.org/dc/elements/1.1/\""
@@ -1372,7 +1373,11 @@ static void put_view(OdsOutput *out, XmlText *to, XmlText *filters, int32_t inde
         XmlText fields = nothing;
         int count = 0;
         while (xml_child(xml, depth + 1)) {
-          if (xml_is(xml, FILTER_XML, "choices")) {
+          if (xml_is(xml, FILTER_XML, "rule") || (xml_is(xml, FILTER_XML, "choices") &&
+              xml_true(xml_get(xml, XML_NONE, "dates"), false))) {
+            if (filter_extension(&fields, xml, area.right-area.left+1)) count++;
+            else fields.failed = true;
+          } else if (xml_is(xml, FILTER_XML, "choices")) {
             size_t start = fields.length;
             put_choices(&fields, xml);
             count += fields.length > start;

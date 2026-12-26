@@ -22,7 +22,7 @@ const XmlSpace gnumeric_spaces[] = {
     {"http://purl.org/dc/elements/1.1/", "dc", DUBLIN},
     {"http://www.w3.org/1999/xlink", "xlink", XLINK},
     {"http://openoffice.org/2004/office", "ooo", OPEN_OFFICE},
-    {"https://ziran-lang.org/spreadsheet/filters/1", "zf", FILTER_XML},
+    {FILTER_NAMESPACE, "zf", FILTER_XML},
     {VISUAL_NAMESPACE, "zv", VISUAL_XML},
     {PIVOT_NAMESPACE, "zp", PIVOT_XML},
     {NULL, NULL, 0}};
@@ -1073,11 +1073,27 @@ static void put_choice(XmlText *out, const char *value, bool numeric) {
 /* Checked against files saved by ssconvert 1.12. Value holds the type
  * number and ValueType holds the actual operand in this format. */
 void gnumeric_put_field(XmlText *out, const FilterField *field) {
-  if (field->first || (field->blanks && field->op[0]) || field->literal) {
+  if (field->kind) {
+    xml_put(out, "<zf:rule");
+    xml_put_integer(out, "Index", field->index);
+    xml_put_attribute(out, "kind", field->kind);
+    if (field->set) xml_put_attribute(out, "set", field->set);
+    xml_put_integer(out, "target", field->target);
+    xml_put(out, "/>");
+    return;
+  }
+  if (field->dates || field->first || (field->blanks && field->op[0]) || field->literal) {
     xml_put(out, "<zf:choices");
     xml_put_integer(out, "Index", field->index);
     xml_put_integer(out, "blank", field->blanks);
+    if (field->dates) xml_put_integer(out, "dates", 1);
     xml_put(out, ">");
+    for (DateGroup *d = field->dates; d; d = d->next) {
+      xml_put(out, "<zf:interval");
+      xml_put_number(out, "start", d->start);
+      xml_put_number(out, "end", d->end);
+      xml_put(out, "/>");
+    }
     for (int i = 0; i < 2 && field->op[i]; i++)
       put_choice(out, field->value[i], field->numeric[i]);
     for (FilterChoice *it = field->first; it; it = it->next)

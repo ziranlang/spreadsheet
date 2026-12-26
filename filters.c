@@ -1,4 +1,5 @@
 #include "xlsx.h"
+#include "../formula/dates.h"
 
 /* Recheck the affected rows before and after editing. A row that matched both
  * times may have been manually hidden. Never unhide it because of an edit.
@@ -140,6 +141,182 @@ static bool matches_term(Workbook *book, int sheet, int row, int col, Value v,
                               : cmp >= 0;
 }
 
+/* ECMA-376 ST_DynamicFilterType. Month and quarter selectors are independent
+ * of the host clock. The host supplies local time in the 1900 system. */
+static int period_code(const char *kind) {
+  static const char *const names[] = {
+      "yesterday",   "today",        "tomorrow",     "lastWeek",  "thisWeek",
+      "nextWeek",    "lastMonth",    "thisMonth",    "nextMonth", "lastQuarter",
+      "thisQuarter", "nextQuarter",  "lastYear",     "thisYear",  "nextYear",
+      "yearToDate",  "aboveAverage", "belowAverage", "M1",        "M2",
+      "M3",          "M4",           "M5",           "M6",        "M7",
+      "M8",          "M9",           "M10",          "M11",       "M12",
+      "Q1",          "Q2",           "Q3",           "Q4",        NULL};
+  for (int i = 0; kind && names[i]; i++) {
+    if (!strcmp(kind, names[i])) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+bool filter_period(const char *kind, bool clock) {
+  int code = period_code(kind);
+  return code >= 16 || (code >= 0 && clock);
+}
+
+static bool in_period(int code, FormulaDate now, double today, double serial,
+                      bool epoch) {
+  FormulaDate date;
+  if (!formula_date(serial, epoch, &date)) {
+    return false;
+  }
+  if (code >= 30) {
+    return (date.month - 1) / 3 == code - 30;
+  }
+  if (code >= 18) {
+    return date.month == code - 17;
+  }
+  int years = date.year - now.year;
+  double days = floor(serial) + (epoch ? FORMULA_DAYS_TO_1904 : 0) - floor(today);
+  int delta = code % 3 - 1;
+  switch (code / 3) {
+  case 0:
+    return days == delta;
+  case 1:
+    return floor((days + (formula_weekday(&now) + 1) % 7) / 7) == delta;
+  case 2:
+    return years * 12 + date.month - now.month == delta;
+  case 3:
+    return years * 4 + (date.month - 1) / 3 - (now.month - 1) / 3 == delta;
+  case 4:
+    return years == delta;
+  default:
+    return !years && days <= 0;
+  }
+}
+
+static bool apply_rule(Workbook *book, int sheet, WorkbookArea area, int col,
+                       XmlReader *xml, FilterRows *rows) {
+  const char *kind = filter_attr(xml, "kind"), *set = filter_attr(xml, "set");
+  if (!kind) {
+    return false;
+  }
+  int64_t target = xml_integer(filter_attr(xml, "target"), -1);
+  int code = period_code(kind);
+  bool icon = !strcmp(kind, "icon"), fill = !strcmp(kind, "fill"),
+       ink = !strcmp(kind, "ink");
+  if (code < 0 && !icon && !fill && !ink) {
+    return false;
+  }
+  if ((icon && !set) ||
+      ((icon || fill || ink) && (target < 0 || target > UINT32_MAX))) {
+    return false;
+  }
+  double today = 0, mean = 0;
+  FormulaDate now = {0};
+  int n = 0;
+  if (code >= 0 && code < 16) {
+    if (!book->host.now) {
+      return false;
+    }
+    today = book->host.now(book->host.state);
+    if (!formula_date(today, false, &now)) {
+      return false;
+    }
+  }
+  if (code == 16 || code == 17) {
+    area.left = area.right = col;
+    area.top++;
+    Cursor c = workbook_cursor(&book->sheets[sheet]->cells, &area);
+    while (workbook_next(&c)) {
+      Value v = workbook_value(book, sheet, c.row, col);
+      if (v.kind == FORMULA_NUMBER) {
+        n++;
+        mean = mean * ((n - 1.0) / n) + v.as.number / n;
+      }
+    }
+  }
+  for (int r = rows->first; r <= rows->last; r++) {
+    bool hit = false;
+    if (ink) {
+      hit = workbook_ink(book, sheet, r, col) == target;
+    } else if (icon || fill) {
+      WorkbookVisual v = workbook_visual(book, sheet, r, col);
+      if (icon) {
+        hit = v.icon_set && !strcmp(v.icon_set, set) && v.icon == target;
+      } else {
+        const WorkbookLook *look = workbook_look(book, sheet, r, col);
+        hit = (v.fill ? v.fill : look->has_fill ? look->fill : 0) == target;
+      }
+    } else {
+      Value v = workbook_value(book, sheet, r, col);
+      if (v.kind == FORMULA_NUMBER) {
+        hit = code == 16   ? v.as.number > mean
+              : code == 17 ? v.as.number < mean
+                           : in_period(code, now, today, v.as.number, book->from_1904);
+      }
+    }
+    rows->hidden[r - rows->first] |= !hit;
+  }
+  return true;
+}
+
+/* Emit only the recognized fields when carrying a rule between formats. */
+bool filter_extension(XmlText *out, XmlReader *xml, int width) {
+  int64_t index = xml_integer(filter_attr(xml, "Index"), -1);
+  if (index < 0 || index >= width) {
+    return false;
+  }
+  if (xml_is(xml, FILTER_XML, "rule")) {
+    FilterField field = {0};
+    field.index = index;
+    field.kind = filter_attr(xml, "kind");
+    field.set = filter_attr(xml, "set");
+    field.target = xml_integer(filter_attr(xml, "target"), -1);
+    if (!field.kind ||
+        (!filter_period(field.kind, true) && strcmp(field.kind, "icon") &&
+         strcmp(field.kind, "fill") && strcmp(field.kind, "ink"))) {
+      return false;
+    }
+    gnumeric_put_field(out, &field);
+    return !out->failed;
+  }
+  if (!xml_is(xml, FILTER_XML, "choices")) {
+    return false;
+  }
+  xml_put(out, "<zf:choices dates=\"1\"");
+  xml_put_integer(out, "Index", index);
+  xml_put_integer(out, "blank", xml_true(filter_attr(xml, "blank"), false));
+  xml_put(out, ">");
+  int depth = xml->depth;
+  while (xml_child(xml, depth)) {
+    if (xml_is(xml, FILTER_XML, "item")) {
+      const char *value = filter_attr(xml, "value");
+      if (!value) {
+        return false;
+      }
+      xml_put(out, "<zf:item");
+      xml_put_attribute(out, "value", value);
+      xml_put_integer(out, "numeric", xml_true(filter_attr(xml, "numeric"), false));
+    } else if (xml_is(xml, FILTER_XML, "interval")) {
+      double start = xml_number(filter_attr(xml, "start"), NAN),
+             end = xml_number(filter_attr(xml, "end"), NAN);
+      if (!isfinite(start) || !isfinite(end) || start >= end) {
+        return false;
+      }
+      xml_put(out, "<zf:interval");
+      xml_put_number(out, "start", start);
+      xml_put_number(out, "end", end);
+    } else {
+      return false;
+    }
+    xml_put(out, "/>");
+  }
+  xml_put(out, "</zf:choices>");
+  return !out->failed;
+}
+
 static bool apply_field(Workbook *book, int sheet, WorkbookArea area, XmlReader *xml,
                         FilterRows *rows) {
   int64_t index = xml_integer(filter_attr(xml, "Index"), -1);
@@ -147,6 +324,9 @@ static bool apply_field(Workbook *book, int sheet, WorkbookArea area, XmlReader 
     return false;
   }
   int col = area.left + (int)index;
+  if (xml_is(xml, FILTER_XML, "rule")) {
+    return apply_rule(book, sheet, area, col, xml, rows);
+  }
   bool choices = xml_is(xml, FILTER_XML, "choices");
   const char *type = filter_attr(xml, "Type");
   if (!choices && (!type || !xml_is(xml, GNUMERIC, "Field"))) {
@@ -169,6 +349,21 @@ static bool apply_field(Workbook *book, int sheet, WorkbookArea area, XmlReader 
     }
   }
   while (choices ? xml_child(xml, depth) : (!blank && terms < 2)) {
+    if (choices && xml_is(xml, FILTER_XML, "interval")) {
+      double start = xml_number(filter_attr(xml, "start"), NAN),
+             end = xml_number(filter_attr(xml, "end"), NAN);
+      if (!isfinite(start) || !isfinite(end) || start >= end) {
+        return false;
+      }
+      for (int r = rows->first; r <= rows->last; r++) {
+        Value v = workbook_value(book, sheet, r, col);
+        if (v.kind == FORMULA_NUMBER && v.as.number >= start && v.as.number < end) {
+          rows->hidden[r - rows->first] |= 2;
+        }
+      }
+      terms++;
+      continue;
+    }
     const char *op = choices ? "eq" : filter_attr(xml, terms ? "Op1" : "Op0");
     if (!op && terms) {
       break;
@@ -236,7 +431,7 @@ FilterRows *workbook_filter_rows(Workbook *book, int sheet,
           !workbook_areas_meet(change, &area) || change->bottom <= area.top) {
         continue;
       }
-      bool rank = strstr(after, "Type=\"bucket\"") != NULL;
+      bool rank = strstr(after, "Type=\"bucket\"") || strstr(after, "<zf:rule ");
       int first = rank || change->top <= area.top ? area.top + 1 : change->top,
           last = rank || change->bottom > area.bottom ? area.bottom : change->bottom;
       if (first > last) {
@@ -274,6 +469,7 @@ void workbook_refilter(Workbook *book, int at, const WorkbookArea *change,
   if (!before) {
     return;
   }
+  book->visual_generation++;
   FilterRows *after = workbook_filter_rows(book, at, change);
   if (after && before->first == after->first && before->last == after->last) {
     size_t n = (size_t)(after->last - after->first + 1);

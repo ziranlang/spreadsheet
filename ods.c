@@ -1907,7 +1907,9 @@ static bool read_filter_group(Input *in, XmlText *fields, int width, int level) 
       field = (FilterField){0};
       terms = 0;
     }
-    if (!either && level < 2 && (in_table(in, "filter-and") || in_table(in, "filter-or"))) {
+    if (!either && (xml_is(in->xml,FILTER_XML,"rule") || xml_is(in->xml,FILTER_XML,"choices"))) {
+      if (!filter_extension(fields, in->xml, width)) return false;
+    } else if (!either && level < 2 && (in_table(in, "filter-and") || in_table(in, "filter-or"))) {
       if (!read_filter_group(in, fields, width, level + 1)) {
         return false;
       }

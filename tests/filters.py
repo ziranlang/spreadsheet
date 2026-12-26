@@ -77,7 +77,8 @@ if __name__ == '__main__':
                    [], choices=('1', [('x', '0')]))
         round_trip(tool, Path(folder), column(0, '<filters><filter val="x"/>'
                    '<dateGroupItem year="2026"/></filters>') + pair, [bounds], True)
-    for item in ('<dynamicFilter type="today"/>', '<colorFilter/>', '<iconFilter/>',
+    for item in ('<dynamicFilter type="unknown"/>', '<colorFilter/>', '<iconFilter/>',
+                 '<iconFilter iconSet="3Unknown" iconId="1"/>',
                  '<customFilters><customFilter operator="unknown" val="3"/></customFilters>',
                  '<filters><filter/></filters>', '<top10 val="-1"/>'):
         check(tool, filters(column(0, item)), ['filterCriteria'])

@@ -26,6 +26,7 @@ const XmlSpace ods_spaces[] = {
      LOEXT},
     {"http://www.gnumeric.org/odf-extension/1.0", "gnm", ODS_GNUMERIC},
     {"http://www.gnumeric.org/v10.dtd", "gnm", ODS_OBJECT},
+    {FILTER_NAMESPACE, "zf", FILTER_XML},
     {VISUAL_NAMESPACE, "zv", VISUAL_XML},
     {PIVOT_NAMESPACE, "zp", PIVOT_XML},
     {NULL, NULL, 0}};

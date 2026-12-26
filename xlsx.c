@@ -944,7 +944,85 @@ static const char *filter_operator(const char *name) {
   return NULL;
 }
 
+/* ECMA-376 18.3.2 dateGroupItem. Convert only the requested precision to
+ * a half-open serial interval, using the document's date convention. */
+static bool read_date_group(Input *in, FilterField *field) {
+  static const char *const keys[] = {"year", "month",  "day",
+                                     "hour", "minute", "second"};
+  static const int maximum[] = {9999, 12, 31, 23, 59, 59};
+  int v[] = {0, 1, 1, 0, 0, 0};
+  const char *type = attribute(in, "dateTimeGrouping");
+  int k = 0;
+  while (type && k < 6 && strcmp(type, keys[k])) {
+    k++;
+  }
+  if (!type || k == 6) {
+    return false;
+  }
+  for (int i = 0; i <= k; i++) {
+    int64_t x = number_of(in, keys[i], -1);
+    if (x < (i == 0 ? 100 : i < 3 ? 1 : 0) || x > maximum[i]) {
+      return false;
+    }
+    v[i] = (int)x;
+  }
+  bool epoch = in->book->from_1904;
+  double day = !epoch && v[0] == 1900 && v[1] == 2 && v[2] == 29
+                   ? 60
+                   : formula_serial(v[0], v[1], v[2], epoch);
+  FormulaDate date;
+  if (!formula_date(day, epoch, &date) || date.year != v[0] || date.month != v[1] ||
+      date.day != v[2]) {
+    return false;
+  }
+  DateGroup *d = formula_allocate(&in->book->arena, sizeof *d);
+  if (!d) {
+    in->book->failed = true;
+    return false;
+  }
+  int seconds = 3600 * v[3] + 60 * v[4] + v[5];
+  d->start = day + seconds / 86400.0;
+  d->end = k < 2 ? formula_loose_date(v[0] + (k == 0), v[1] + (k == 1), 1, epoch)
+                 : day + (seconds + (k == 2   ? 86400
+                                     : k == 3 ? 3600
+                                     : k == 4 ? 60
+                                              : 1)) /
+                             86400.0;
+  d->next = field->dates;
+  field->dates = d;
+  return true;
+}
+
 static bool read_criteria(Input *in, FilterField *field) {
+  if (named(in, "dynamicFilter")) {
+    const char *kind = attribute(in, "type");
+    if (!kind || !filter_period(kind, in->book->host.now != NULL)) {
+      return false;
+    }
+    field->kind = keep(in, kind);
+    return field->kind && !xml_child(in->xml, 4);
+  }
+  if (named(in, "colorFilter")) {
+    int64_t id = number_of(in, "dxfId", -1);
+    if (id < 0 || id >= in->looks.overlay_count) {
+      return false;
+    }
+    bool fill = flag_of(in, "cellColor", true);
+    field->kind = fill ? "fill" : "ink";
+    field->target = fill ? in->looks.filters[id].fill : in->looks.filters[id].ink;
+    return field->target && !xml_child(in->xml, 4);
+  }
+  if (named(in, "iconFilter")) {
+    const char *set = xlsx_icon_set(attribute(in, "iconSet"));
+    field->target = number_of(in, "iconId", -1);
+    if (!set || set[0] < '3' || set[0] > '5' || field->target < 0 ||
+        field->target >= set[0] - '0') {
+      return false;
+    }
+    field->kind = "icon";
+    field->set = set;
+    return field->set && !xml_child(in->xml, 4);
+  }
   if (named(in, "top10")) {
     field->bucket = true;
     field->top = flag_of(in, "top", true);
@@ -961,6 +1039,11 @@ static bool read_criteria(Input *in, FilterField *field) {
   field->blanks = !custom && flag_of(in, "blank", false);
   int n = 0;
   while (xml_child(in->xml, 4)) {
+    if (!custom && named(in,"dateGroupItem")) {
+      if (!read_date_group(in,field)) return false;
+      n++;
+      continue;
+    }
     if ((custom && n == 2) || !named(in, custom ? "customFilter" : "filter")) {
       return false;
     }

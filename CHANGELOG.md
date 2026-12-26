@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Filter edits by date groups, calendar periods, averages, colors and icons.
+- Refresh pivot percentages, cumulative totals, simultaneous measures and calendar filters.
+- Recalculate formula thresholds for conditional colors, bars and icons.
 - Calculate Excel table references across sheets and keep table filters after conversion.
 
 - Recalculate Excel color scales, data bars and icon sets after edits and reopening saved sheets.

@@ -58,10 +58,11 @@ track edits. The `table` import warning remains because automatic table resizing
 and table styles are not retained. `tests/tables.py` exercises both save formats.
 
 `cellStyle` exposes conditional fills, normalized bar endpoints, icon set and index,
-and whether to hide the value. Numeric, min/max, percent and percentile thresholds
+and whether to hide the value. Numeric, min/max, percent, percentile and formula thresholds
 follow edits. Gnumeric and ODS saves retain these rules in a Workbook extension
-that other editors may drop. Formula thresholds and unsupported Excel rules still
-raise import warnings. Long filter lists and mixed blank selections use native ODS conditions and a
+that other editors may drop. Unsupported Excel rules still raise import warnings.
+Grouped dates, calendar periods, averages, icon and color filters use Workbook
+extensions in both save formats. Relative periods require the host clock. Long filter lists and mixed blank selections use native ODS conditions and a
 Gnumeric extension. Nested drawing groups are flattened. Linked pictures resolve
 only inside the package. External links, unsupported transforms, newer chart kinds
 and unsupported filter criteria still raise warnings. OpenDocument has

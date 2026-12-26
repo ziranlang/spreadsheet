@@ -553,6 +553,15 @@ static void read_overlay(Reader *reader) {
   if (!start.failed && workbook_grow(reader->book, &items, &looks->overlay_room,
                                      looks->overlay_count, sizeof *looks->overlays)) {
     looks->overlays = items;
+    void *filters = looks->filters;
+    if (!workbook_grow(reader->book, &filters, &looks->filter_room,
+                       looks->overlay_count, sizeof *looks->filters)) {
+      xml_free(&start);
+      return;
+    }
+    looks->filters = filters;
+    looks->filters[looks->overlay_count] = (struct FilterColors){
+        changes & CHANGE_FILL ? look.fill : 0, changes & CHANGE_INK ? look.ink : 0};
     looks->overlays[looks->overlay_count++] =
         workbook_text(reader->book, start.text, start.length);
   }
@@ -664,4 +673,5 @@ bool xlsx_read_looks(Package *package, const char *theme, const char *styles,
 void xlsx_free_looks(XlsxLooks *looks) {
   free(looks->looks);
   free(looks->overlays);
+  free(looks->filters);
 }

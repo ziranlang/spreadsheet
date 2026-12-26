@@ -53,11 +53,14 @@ typedef struct {
   const WorkbookLook **looks;
   int32_t look_count, look_room;
   const char **overlays;
+  struct FilterColors { uint32_t fill, ink; } *filters;
+  int32_t filter_room;
   int32_t overlay_count, overlay_room;
   uint32_t theme[12];
   uint32_t palette[64];
 } XlsxLooks;
 
+const char *xlsx_icon_set(const char *set);
 bool xlsx_visual(Package *package, XlsxLooks *looks, Sheet *sheet, const char *areas, const char *type, int64_t order);
 bool xlsx_read_looks(Package *package, const char *theme, const char *styles,
                      XlsxLooks *looks);

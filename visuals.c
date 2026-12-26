@@ -15,6 +15,13 @@ static const char *const sets[] = {"3Arrows",         "3ArrowsGray",     "3Flags
                                    "4ArrowsGray",     "4RedToBlack",     "4Rating",
                                    "4TrafficLights",  "5Arrows",         "5ArrowsGray",
                                    "5Rating",         "5Quarters",       NULL};
+const char *xlsx_icon_set(const char *set) {
+  for (int i = 0; set && sets[i]; i++) {
+    if (!strcmp(sets[i], set)) return sets[i];
+  }
+  return NULL;
+}
+
 typedef struct Visual Visual;
 
 struct Visual {
@@ -153,11 +160,7 @@ static bool parse_visual(Loader *loader, Sheet *sheet, XmlReader *xml, Package *
     if (!set) {
       set = "3TrafficLights1";
     }
-    for (int i = 0; sets[i]; i++) {
-      if (!strcmp(sets[i], set)) {
-        v->set = sets[i];
-      }
-    }
+    v->set = xlsx_icon_set(set);
     if (!v->set) {
       return false;
     }
