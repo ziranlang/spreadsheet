@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read saved Excel pivot results by data field and displayed row and column items.
 - Recalculate what-if tables, logarithmic fits, normality tests and time series after edits.
 - Report known Excel import omissions and recalculate additional scientific and matrix functions.
 - List unsupported functions in formulas and defined names for document editors.

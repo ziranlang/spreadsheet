@@ -178,6 +178,7 @@ typedef struct {
   Sizes *rows, *columns;
   Merges *merges;
   Objects *objects;
+  const struct Pivot *pivots;
 } Sheet;
 
 typedef struct {
@@ -309,6 +310,8 @@ struct Workbook {
   uint32_t circles;
   Arena arena;
   Arena answers;
+  /* Immutable pivot layouts shared by sheet copies and undo states. */
+  Arena pivot_storage;
   /* What WORKBOOK_RESULTS limits: the calculated texts of all cells and snapshots. */
   size_t result_bytes;
   /* The last formula of workbook_chart_value. */
@@ -442,6 +445,9 @@ int32_t workbook_find_sheet(const Workbook *book, const char *name, size_t lengt
 Sheet *workbook_edit(Workbook *book, int32_t sheet);
 Sheet *workbook_new_sheet(Workbook *book, const char *name);
 bool workbook_append_sheet(Workbook *book, Sheet *sheet);
+bool workbook_pivot(void *state, const FormulaArea *table, const Value *measure,
+                    const Value *pairs, int count, int32_t *row, int32_t *column);
+void workbook_shift_pivots(Workbook *book, Sheet *sheet, const FormulaEdit *edit);
 void workbook_drop_sheet(Workbook *book, Sheet *sheet);
 bool workbook_changed(Workbook *book);
 void workbook_prepare(Workbook *book);

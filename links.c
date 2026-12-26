@@ -1046,6 +1046,7 @@ void workbook_connect_host(Workbook *book) {
   FormulaHost *host = &book->cells;
   host->state = book;
   host->cell = read_cell;
+  host->pivot = workbook_pivot;
   host->each = each_cell;
   host->extent = extent;
   host->find_sheet = find_sheet;

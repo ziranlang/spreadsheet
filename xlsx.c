@@ -1038,7 +1038,9 @@ static bool read_sheet(Input *in, const char *part, int32_t index) {
     in->book->xlsx_omissions |= OMIT_TABLE;
   }
   if (xlsx_target(&of.relations, "pivotTable")) {
+    /* Export does not yet retain the cache or the table definition. */
     in->book->xlsx_omissions |= OMIT_PIVOT;
+    xlsx_read_pivots(in->package, sheet, &of.relations);
   }
   /* Column widths without a number are those of 8.43 digits, 64 pixels. */
   WorkbookArea all = {0, 0, WORKBOOK_ROWS - 1, WORKBOOK_COLUMNS - 1};

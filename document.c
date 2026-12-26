@@ -66,6 +66,7 @@ void workbook_free(Workbook *book) {
   }
   formula_arena_free(&book->arena);
   formula_arena_free(&book->answers);
+  formula_arena_free(&book->pivot_storage);
   formula_tree_free(book->asked);
   free(book);
 }
@@ -1506,6 +1507,7 @@ static bool change_structure(Workbook *book, int32_t at, bool rows, int32_t star
     looks = old_looks;
     sizes = old_sizes;
     shift_things(book, sheet, &shift.edit);
+    workbook_shift_pivots(book, sheet, &shift.edit);
     change_names(book, shift_text, &shift);
     workbook_follow(book, at, &shift.edit, NULL, NULL);
     workbook_unlink(book);

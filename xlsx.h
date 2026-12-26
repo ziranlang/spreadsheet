@@ -56,6 +56,7 @@ typedef struct {
 bool xlsx_read_looks(Package *package, const char *theme, const char *styles,
                      XlsxLooks *looks);
 void xlsx_free_looks(XlsxLooks *looks);
+void xlsx_read_pivots(Package *package, Sheet *sheet, const Relations *relations);
 void xlsx_relations(Package *package, const char *part, Relations *relations);
 const Relation *xlsx_relation(const Relations *relations, const char *id);
 /* The first part of a kind inside the package, or NULL. */
