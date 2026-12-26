@@ -2,7 +2,7 @@
 
 #include "pivots.h"
 
-static void *storage(Workbook *book, size_t bytes) {
+void *pivot_storage(Workbook *book, size_t bytes) {
   void *p = formula_allocate(&book->pivot_storage, bytes);
   if (!p) {
     book->failed = true;
@@ -13,10 +13,10 @@ static void *storage(Workbook *book, size_t bytes) {
 }
 
 /* Ignore untrusted XML count hints. Grow only for elements actually read. */
-static void *append(Workbook *book, List *list, size_t size) {
+void *pivot_append(Workbook *book, List *list, size_t size) {
   unsigned n = list->count;
   if (!n || !(n & (n - 1))) {
-    void *p = storage(book, (n ? 2 * n : 1) * size);
+    void *p = pivot_storage(book, (n ? 2 * n : 1) * size);
     if (!p) {
       return NULL;
     }
@@ -43,7 +43,7 @@ static bool read_values(Package *p, Pivot *table, List *values) {
   XmlReader *xml = p->xml;
   int depth = xml->depth;
   while (xml_child(xml, depth)) {
-    Value *v = append(p->book, values, sizeof *v);
+    Value *v = pivot_append(p->book, values, sizeof *v);
     if (!v) {
       return false;
     }
@@ -156,7 +156,7 @@ static bool read_cache(Package *p, Pivot *table) {
       if (!xml_is(xml, MAIN, "cacheField")) {
         continue;
       }
-      Field *field = append(p->book, &table->fields, sizeof *field);
+      Field *field = pivot_append(p->book, &table->fields, sizeof *field);
       if (!field) {
         return false;
       }
@@ -211,7 +211,7 @@ static bool read_fields(Package *p, Pivot *table) {
     Field *field = &AT(table->fields, Field, n++);
     field->caption = label(p, "name");
     if (xml_true(xml_get(xml, XML_NONE, "autoShow"), false)) {
-      PivotFilter *filter = append(p->book, &table->filters, sizeof *filter);
+      PivotFilter *filter = pivot_append(p->book, &table->filters, sizeof *filter);
       if (!filter) {
         return false;
       }
@@ -229,7 +229,7 @@ static bool read_fields(Package *p, Pivot *table) {
         if (!xml_is(xml, MAIN, "item")) {
           continue;
         }
-        Item *item = append(p->book, &field->items, sizeof *item);
+        Item *item = pivot_append(p->book, &field->items, sizeof *item);
         if (!item) {
           return false;
         }
@@ -245,7 +245,7 @@ static bool read_fields(Package *p, Pivot *table) {
 }
 
 static bool add_index(Workbook *book, List *list, int value) {
-  int *idx = append(book, list, sizeof *idx);
+  int *idx = pivot_append(book, list, sizeof *idx);
   if (!idx) {
     return false;
   }
@@ -266,7 +266,7 @@ static bool read_axis(Package *p, Pivot *table, Axis *axis, bool fields) {
     if (!xml_is(xml, MAIN, "i")) {
       continue;
     }
-    Entry *entry = append(p->book, &axis->entries, sizeof *entry);
+    Entry *entry = pivot_append(p->book, &axis->entries, sizeof *entry);
     if (!entry) {
       return false;
     }
@@ -368,7 +368,7 @@ static bool read_filter(Package *p, Pivot *table) {
       xml_get(xml, XML_NONE, "iMeasureHier")) {
     return false;
   }
-  PivotFilter *f = append(p->book, &table->filters, sizeof *f);
+  PivotFilter *f = pivot_append(p->book, &table->filters, sizeof *f);
   if (!f) {
     return false;
   }
@@ -546,7 +546,7 @@ static bool read_table(Package *p, Pivot *table) {
         if (!xml_is(xml, MAIN, "dataField")) {
           continue;
         }
-        Measure *m = append(p->book, &table->measures, sizeof *m);
+        Measure *m = pivot_append(p->book, &table->measures, sizeof *m);
         if (!m) {
           return false;
         }
@@ -663,7 +663,7 @@ void xlsx_read_pivots(Package *p, Sheet *sheet, const Relations *relations) {
     if (strcmp(r->type, "pivotTable")) {
       continue;
     }
-    Pivot *table = storage(p->book, sizeof *table);
+    Pivot *table = pivot_storage(p->book, sizeof *table);
     if (!r->external && table && import_pivot(p, table, r->target)) {
       table->next = sheet->pivots;
       sheet->pivots = table;
@@ -707,6 +707,43 @@ void put_pivots(XmlText *out, const Sheet *sheet) {
       xml_put_text(out, t->records, strlen(t->records));
       xml_put(out, "</zp:records>");
     }
+    /* Keep the imported parts byte-for-byte. Only new dictionary members
+     * and the final positions of inserted detail entries need recording. */
+    for (int f = 0; f < t->fields.count; f++) {
+      const Field *field = &AT(t->fields, Field, f);
+      for (int j = 0; j < field->items.count; j++) {
+        Item item = AT(field->items, Item, j);
+        if (item.added) {
+          xml_put(out, "<zp:item");
+          xml_put_integer(out, "field", f);
+          Value v = AT(field->values, Value, item.index);
+          if (v.kind == FORMULA_NUMBER) {
+            xml_put_number(out, "number", v.as.number);
+          } else {
+            xml_put_attribute(out, "text", v.as.text);
+          }
+          xml_put(out, "/>");
+        }
+      }
+    }
+    for (int col = 0; col < 2; col++) {
+      const Axis *axis = col ? &t->columns : &t->rows;
+      for (int i = 0; i < axis->entries.count; i++) {
+        Entry e = AT(axis->entries, Entry, i);
+        if (!e.added) {
+          continue;
+        }
+        xml_put(out, col ? "<zp:column" : "<zp:row");
+        xml_put_integer(out, "at", i);
+        xml_put(out, ">");
+        for (int j = 0; j < e.indices.count; j++) {
+          xml_put(out, "<zp:x");
+          xml_put_integer(out, "v", AT(e.indices, int, j));
+          xml_put(out, "/>");
+        }
+        xml_put(out, col ? "</zp:column>" : "</zp:row>");
+      }
+    }
     xml_put(out, "</zp:pivot>\n");
   }
   xml_put(out, "</zp:pivots>\n");
@@ -728,6 +765,73 @@ static bool saved_pivot(Package *p, Pivot *t, XmlReader *outer) {
     sheet = workbook_text(p->book, sheet, strlen(sheet));
   }
   while (xml_child(outer, depth)) {
+    if (xml_is(outer, PIVOT_XML, "item")) {
+      int f = index_of(outer, "field", -1);
+      const char *text = xml_get(outer, XML_NONE, "text");
+      const char *number = xml_get(outer, XML_NONE, "number");
+      if (!t->definition || (!text == !number) || f < 0 || f >= t->fields.count) {
+        return false;
+      }
+      Field *field = &AT(t->fields, Field, f);
+      if (!field->dimension || field->group || field->page) {
+        return false;
+      }
+      Value *v = pivot_append(p->book, &field->values, sizeof *v);
+      Item *item = pivot_append(p->book, &field->items, sizeof *item);
+      if (!v || !item) {
+        return false;
+      }
+      if (number) {
+        v->kind = FORMULA_NUMBER;
+        v->as.number = xml_number(number, NAN);
+        if (!isfinite(v->as.number)) {
+          return false;
+        }
+      } else {
+        v->kind = FORMULA_TEXT;
+        v->length = strlen(text);
+        v->as.text = workbook_text(p->book, text, v->length);
+      }
+      item->added = true;
+      item->index = field->values.count - 1;
+      continue;
+    }
+    bool col = xml_is(outer, PIVOT_XML, "column");
+    if (col || xml_is(outer, PIVOT_XML, "row")) {
+      Axis *axis = col ? &t->columns : &t->rows;
+      int at = index_of(outer, "at", -1);
+      if (!t->definition || t->partial || axis->measures || !axis->fields.count ||
+          at < 0 || at > axis->entries.count) {
+        return false;
+      }
+      Entry e = {.added = true, .function = UNKNOWN};
+      while (xml_child(outer, depth + 1)) {
+        int j = e.indices.count, x = index_of(outer, "v", -1);
+        if (!xml_is(outer, PIVOT_XML, "x") || j >= axis->fields.count || x < 0) {
+          return false;
+        }
+        Field *field = &AT(t->fields, Field, AT(axis->fields, int, j));
+        if (x >= field->items.count || AT(field->items, Item, x).index < 0 ||
+            AT(field->items, Item, x).index >= field->values.count ||
+            !add_index(p->book, &e.indices, x)) {
+          return false;
+        }
+      }
+      int n = axis->entries.count;
+      if (e.indices.count != axis->fields.count ||
+          !pivot_append(p->book, &axis->entries, sizeof e)) {
+        return false;
+      }
+      Entry *entries = axis->entries.data;
+      memmove(entries + at + 1, entries + at, (n - at) * sizeof e);
+      entries[at] = e;
+      if (col) {
+        t->area.right++;
+      } else {
+        t->area.bottom++;
+      }
+      continue;
+    }
     const char **part = xml_is(outer, PIVOT_XML, "cache")        ? &t->cache
                         : xml_is(outer, PIVOT_XML, "definition") ? &t->definition
                         : xml_is(outer, PIVOT_XML, "records")    ? &t->records
@@ -777,7 +881,7 @@ void read_pivots(Loader *loader, Sheet *sheet, XmlReader *xml) {
   /* Preserve newest-first lookup order even for a range spanning tables. */
   const Pivot **tail = &sheet->pivots;
   while (parts.xml && !book->failed && xml_child(xml, depth)) {
-    Pivot *t = storage(book, sizeof *t);
+    Pivot *t = pivot_storage(book, sizeof *t);
     if (!t || !xml_is(xml, PIVOT_XML, "pivot") || !saved_pivot(&parts, t, xml)) {
       sheet->incomplete_pivots = true;
       continue;
@@ -996,7 +1100,7 @@ void workbook_follow_pivots(Workbook *book, int32_t at, const char *old,
       pivot_warning(book, sheet);
       continue;
     }
-    Pivot *copy = storage(book, sizeof *copy);
+    Pivot *copy = pivot_storage(book, sizeof *copy);
     if (!copy) {
       return;
     }

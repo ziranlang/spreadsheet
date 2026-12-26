@@ -59,13 +59,13 @@ typedef struct {
 typedef struct {
   int index;
   const char *caption;
-  bool hidden;
+  bool hidden, added;
 } Item;
 
 typedef struct {
   List indices;
   int measure;
-  bool grand, subtotal, skip;
+  bool grand, subtotal, skip, added;
   Aggregate function;
 } Entry;
 
@@ -130,6 +130,8 @@ typedef struct Pivot {
 
 #define AT(list, type, i) (((type *)(list).data)[i])
 
+void *pivot_storage(Workbook *book, size_t bytes);
+void *pivot_append(Workbook *book, List *list, size_t size);
 bool pivot_date(const char *text, bool from_1904, double *serial);
 void pivot_warning(Workbook *book, Sheet *sheet);
 

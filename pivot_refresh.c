@@ -199,7 +199,9 @@ static bool accepts(const Pivot *p, const Axis *axis, const Entry *e,
  * it to just the displayed grand total or overwrite surrounding cells. */
 static int positions(const Pivot *p, const Axis *axis, const int *items, int *places) {
   if (!axis->entries.count) {
-    places[0] = 0;
+    if (places) {
+      places[0] = 0;
+    }
     return 1;
   }
   int count = 0;
@@ -207,7 +209,10 @@ static int positions(const Pivot *p, const Axis *axis, const int *items, int *pl
   for (int i = 0; i < axis->entries.count; i++) {
     const Entry *e = &AT(axis->entries, Entry, i);
     if (accepts(p, axis, e, items)) {
-      places[count++] = i;
+      if (places) {
+        places[count] = i;
+      }
+      count++;
       detail |= !e->subtotal && !e->grand;
     }
   }
@@ -393,9 +398,181 @@ static bool date_matches(const PivotFilter *f, double serial, bool epoch, double
   return true;
 }
 
-static bool collect(Workbook *book, const Pivot *p, int source, Total *totals,
-                    Value *values, int *items, int *rows, int *columns,
-                    FilterState *states, bool summarizing, double today) {
+/* Keep undo's lists immutable. pivot_append assumes power-of-two capacity. */
+static bool detach(Workbook *book, List *list, List original, size_t size) {
+  if (list->data != original.data || !list->count) {
+    return true;
+  }
+  size_t capacity = 1;
+  while (capacity < (size_t)list->count) {
+    capacity *= 2;
+  }
+  list->data = pivot_storage(book, capacity * size);
+  if (!list->data) {
+    return false;
+  }
+  memcpy(list->data, original.data, list->count * size);
+  return true;
+}
+
+static int add_category(Workbook *book, Pivot *p, const Pivot *old, int f,
+                        Value value) {
+  const Field *base = &AT(old->fields, Field, f);
+  if (!base->dimension || base->page || base->group ||
+      (value.kind != FORMULA_NUMBER && (value.kind != FORMULA_TEXT || !value.length))) {
+    return -1;
+  }
+  for (int i = 0; i < p->filters.count; i++) {
+    const PivotFilter *filter = &AT(p->filters, PivotFilter, i);
+    if (filter->field == f && filter->measure >= 0) {
+      return -1;
+    }
+  }
+  if (!detach(book, &p->fields, old->fields, sizeof(Field))) {
+    return -1;
+  }
+  Field *field = &AT(p->fields, Field, f);
+  if (!detach(book, &field->values, base->values, sizeof(Value)) ||
+      !detach(book, &field->items, base->items, sizeof(Item))) {
+    return -1;
+  }
+  Value *v = pivot_append(book, &field->values, sizeof *v);
+  Item *item = pivot_append(book, &field->items, sizeof *item);
+  if (!v || !item) {
+    return -1;
+  }
+  *v = value;
+  if (value.kind == FORMULA_TEXT) {
+    v->as.text = workbook_text(book, value.as.text, value.length);
+  }
+  item->index = field->values.count - 1;
+  item->added = true;
+  return book->failed ? -1 : field->items.count - 1;
+}
+
+/* ECMA-376 §18.10 rowItems/colItems. Extend an existing sibling group
+ * immediately after its last detail, keeping trailing subtotals together. */
+static bool insert_detail(Workbook *book, Pivot *p, const Pivot *old, bool col,
+                          const int *items) {
+  Axis *axis = col ? &p->columns : &p->rows;
+  int n = axis->entries.count, fields = axis->fields.count;
+  int *end = col ? &p->area.right : &p->area.bottom;
+  int start = col ? p->area.left : p->area.top;
+  if (axis->measures || !fields ||
+      *end + 1 >= (col ? WORKBOOK_COLUMNS : WORKBOOK_ROWS) ||
+      *end + 1 - start != axis->offset + n ||
+      (col ? p->rows.offset : p->columns.offset) != 1) {
+    return false;
+  }
+  int at = -1;
+  for (int i = 0; i < n; i++) {
+    Entry e = AT(axis->entries, Entry, i);
+    if (e.skip) {
+      return false;
+    }
+    if (e.grand || e.subtotal) {
+      continue;
+    }
+    int j = 0;
+    while (j < fields - 1 && AT(e.indices, int, j) == items[AT(axis->fields, int, j)]) {
+      j++;
+    }
+    if (j == fields - 1) {
+      at = i + 1;
+    }
+  }
+  if (at < 0 || !detach(book, &axis->entries, (col ? old->columns : old->rows).entries,
+                        sizeof(Entry))) {
+    return false;
+  }
+  int *indices = pivot_storage(book, fields * sizeof *indices);
+  if (!indices || !pivot_append(book, &axis->entries, sizeof(Entry))) {
+    return false;
+  }
+  for (int j = 0; j < fields; j++) {
+    indices[j] = items[AT(axis->fields, int, j)];
+  }
+  Entry *entries = axis->entries.data;
+  memmove(entries + at + 1, entries + at, (n - at) * sizeof *entries);
+  entries[at] =
+      (Entry){.indices = {indices, fields}, .function = UNKNOWN, .added = true};
+  (*end)++;
+  return true;
+}
+
+static bool room_for_layout(Workbook *book, int at, const Pivot *old, const Pivot *p) {
+  Sheet *sheet = book->sheets[at];
+  if (workbook_table_intersects(sheet, &p->area)) {
+    return false;
+  }
+  for (int i = 0; sheet->merges && i < sheet->merges->count; i++) {
+    if (workbook_areas_meet(&sheet->merges->items[i], &p->area)) {
+      return false;
+    }
+  }
+  for (int i = 0; i < book->sheet_count; i++) {
+    for (const Pivot *other = book->sheets[i]->pivots; other; other = other->next) {
+      if (i == at && other != old && workbook_areas_meet(&other->area, &p->area)) {
+        return false;
+      }
+      if (other->sheet &&
+          workbook_find_sheet(book, other->sheet, strlen(other->sheet)) == at &&
+          workbook_areas_meet(&other->source, &p->area)) {
+        return false;
+      }
+    }
+  }
+  Cursor cur = workbook_cursor(&sheet->cells, &p->area);
+  for (Cell *cell; (cell = workbook_next(&cur));) {
+    if (cur.row > old->area.bottom || cur.column > old->area.right || cell->formula ||
+        cell->part) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static void move_labels(Workbook *book, Sheet *sheet, int at, const Pivot *p,
+                        const Axis *axis, const Axis *base, bool col) {
+  int j = base->entries.count - 1;
+  for (int i = axis->entries.count - 1; i > j && !book->failed; i--) {
+    const Entry *e = &AT(axis->entries, Entry, i);
+    int r = p->area.top, c = p->area.left;
+    if (col) {
+      c += axis->offset + i;
+    } else {
+      r += axis->offset + i;
+    }
+    Value v = empty_value();
+    if (j >= 0 && e->indices.data == AT(base->entries, Entry, j).indices.data) {
+      Cell *from =
+          workbook_find(&sheet->cells, r - (col ? 0 : i - j), c - (col ? i - j : 0));
+      if (from) {
+        v = from->value;
+      }
+      j--;
+    } else {
+      int last = axis->fields.count - 1;
+      Field *field = &AT(p->fields, Field, AT(axis->fields, int, last));
+      Item item = AT(field->items, Item, AT(e->indices, int, last));
+      v = AT(field->values, Value, item.index);
+      if (item.caption) {
+        v.kind = FORMULA_TEXT;
+        v.as.text = item.caption;
+        v.length = strlen(item.caption);
+      }
+    }
+    Cell *cell =
+        v.kind == FORMULA_EMPTY ? NULL : workbook_new_cell(book, &v, NULL, NULL);
+    if (!book->failed && workbook_store(book, &sheet->cells, r, c, cell)) {
+      workbook_touch(book, at, r, c);
+    }
+  }
+}
+
+static bool collect(Workbook *book, Pivot *p, const Pivot *old, bool *expanded,
+                    int source, Total *totals, Value *values, int *items, int *rows,
+                    int *columns, FilterState *states, bool summarizing, double today) {
   const WorkbookArea *area = &p->source;
   for (int f = 0; f <= area->right - area->left; f++) {
     const char *name = AT(p->fields, Field, f).name;
@@ -425,7 +602,11 @@ static bool collect(Workbook *book, const Pivot *p, int source, Total *totals,
       }
       items[f] = item_for(p, field, values[f], book->from_1904);
       if (items[f] < 0) {
-        return false;
+        items[f] = add_category(book, p, old, f, values[f]);
+        if (items[f] < 0) {
+          return false;
+        }
+        field = &AT(p->fields, Field, f);
       }
       excluded |=
           AT(field->items, Item, items[f]).hidden ||
@@ -480,23 +661,35 @@ static bool collect(Workbook *book, const Pivot *p, int source, Total *totals,
     if (excluded || summarizing) {
       continue;
     }
-    int nr = positions(p, &p->rows, items, rows);
-    int nc = positions(p, &p->columns, items, columns);
+    int nr = positions(p, &p->rows, items, *expanded ? NULL : rows);
+    int nc = positions(p, &p->columns, items, *expanded ? NULL : columns);
     if (!nr || !nc) {
-      return false;
+      if ((!nr && !insert_detail(book, p, old, false, items)) ||
+          (!nc && !insert_detail(book, p, old, true, items))) {
+        return false;
+      }
+      *expanded = true;
+    }
+    if (*expanded) {
+      continue;
     }
     for (int r = 0; r < nr; r++) {
       for (int c = 0; c < nc; c++) {
         const Measure *m = measure_at(p, rows[r], columns[c]);
         Total *t = totals + rows[r] * extent(&p->columns) + columns[c];
-        accumulate(t, function_at(p, rows[r], columns[c]), &values[m->field]);
+        Aggregate kind = function_at(p, rows[r], columns[c]);
+        /* Conflicting explicit subtotal functions have no common result. */
+        if (kind != UNKNOWN) {
+          accumulate(t, kind, &values[m->field]);
+        }
       }
     }
   }
   return true;
 }
 
-static bool refresh(Workbook *book, const Pivot *p, int at, int source) {
+static bool calculate(Workbook *book, Pivot *p, const Pivot *old, int at, int source,
+                      bool *expanded) {
   int height = extent(&p->rows), width = extent(&p->columns);
   if ((size_t)height > WORKBOOK_RESULTS / sizeof(Total) / width ||
       (source == at && workbook_areas_meet(&p->area, &p->source))) {
@@ -508,13 +701,6 @@ static bool refresh(Workbook *book, const Pivot *p, int at, int source) {
   for (Cell *cell; (cell = workbook_next(&cursor));) {
     if (cell->formula || cell->part) {
       return false;
-    }
-  }
-  for (int r = 0; r < height; r++) {
-    for (int c = 0; c < width; c++) {
-      if (function_at(p, r, c) == UNKNOWN) {
-        return false;
-      }
     }
   }
   Total *totals = workbook_obtain(book, (size_t)height * width * sizeof *totals);
@@ -545,8 +731,9 @@ static bool refresh(Workbook *book, const Pivot *p, int at, int source) {
     }
   }
   for (int pass = summarize ? 0 : 1; good && pass <= 1; pass++) {
-    good = collect(book, p, source, totals, values, indices, indices + p->fields.count,
-                   indices + p->fields.count + height, states, pass == 0, today);
+    good = collect(book, p, old, expanded, source, totals, values, indices,
+                   indices + p->fields.count, indices + p->fields.count + height,
+                   states, pass == 0, today);
     for (int i = 0; good && !pass && i < p->filters.count; i++) {
       const PivotFilter *f = &AT(p->filters, PivotFilter, i);
       if (f->rank) {
@@ -560,9 +747,34 @@ static bool refresh(Workbook *book, const Pivot *p, int at, int source) {
   free(states);
   free(values);
   free(indices);
+  if (*expanded) {
+    free(totals);
+    return good && room_for_layout(book, at, old, p);
+  }
   /* Validate the whole source before touching any output. Use the ordinary
    * cell store so snapshots, dependents, styles and saves see the same data. */
   Sheet *sheet = good ? workbook_edit(book, at) : NULL;
+  if (sheet && (p->rows.entries.count != old->rows.entries.count ||
+                p->columns.entries.count != old->columns.entries.count)) {
+    /* Jobs run in list order. Copy the prefix and share untouched later jobs. */
+    const Pivot **tail = &sheet->pivots;
+    for (;;) {
+      const Pivot *prev = *tail;
+      Pivot *copy = pivot_storage(book, sizeof *copy);
+      if (!copy) {
+        break;
+      }
+      *copy = prev == old ? *p : *prev;
+      *tail = copy;
+      if (prev == old) {
+        break;
+      }
+      tail = &copy->next;
+    }
+    move_labels(book, sheet, at, p, &p->rows, &old->rows, false);
+    move_labels(book, sheet, at, p, &p->columns, &old->columns, true);
+    workbook_unlink(book);
+  }
   for (int r = 0; sheet && r < height && !book->failed; r++) {
     for (int c = 0; c < width && !book->failed; c++) {
       if (skip(&p->rows, r) || skip(&p->columns, c)) {
@@ -585,6 +797,21 @@ static bool refresh(Workbook *book, const Pivot *p, int at, int source) {
   }
   free(totals);
   return good && !book->failed;
+}
+
+static bool refresh(Workbook *book, const Pivot *old, int at, int source) {
+  FormulaMark mark = formula_mark(&book->pivot_storage);
+  Pivot staged = *old;
+  bool expanded = false;
+  bool good = calculate(book, &staged, old, at, source, &expanded);
+  if (good && expanded) {
+    bool again = false;
+    good = calculate(book, &staged, old, at, source, &again) && !again;
+  }
+  if (!book->failed && (!good || !expanded)) {
+    formula_release(&book->pivot_storage, mark);
+  }
+  return good;
 }
 
 static bool has_formula(const Sheet *sheet, const WorkbookArea *area, bool dirty) {

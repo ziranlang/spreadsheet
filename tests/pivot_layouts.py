@@ -215,3 +215,38 @@ def check_modes(folder, steps, tool):
     verify([('cache', '</cacheFields>', derived + '</cacheFields>'),
             ('p', '</pivotFields>', '<pivotField><items><item x="1"/><item x="0"/></items></pivotField></pivotFields>'),
             ('p', '<field x="0"/>', '<field x="4"/>')], 'B6\t50\nB8\t30\nB9\t80\n')
+
+    # Selecting Online adds South/Jan to an existing sibling group. Both
+    # measures and the saved subtotal labels must follow the new detail.
+    verify([], 'set I5\tOnline\nA8\tJan\nB8\t50\nC8\t1\nA9\tSouth total\nB9\t80\n'
+           'A10\tOverall\nB10\t130\nP10\t50\nP1\t130\nundo\nP10\t#REF!\nA9\tOverall\n'
+           'A10\t\nset I5\tOnline\nsave gnumeric\nP10\t50\nset H5\t55\nP10\t55\n'
+           'B9\t85\nsave ods\nP1\t135\nset H4\t20\nB9\t75\nB10\t125\n')
+    for obstacle in ('A10\tkeep', 'C10\t=1+1', 'A8\t=1+1'):
+        verify([], f'set {obstacle}\nset I5\tOnline\nB9\t80\nP10\t#REF!\nB10\t\n' +
+               obstacle.replace('=1+1', '2') + '\n')
+
+    from pivots import write_book
+    write_book(original, reverse=True)
+    script = original.with_suffix('.txt')
+    script.write_text(f'open {original.name}\nP11\t#REF!\nset R3\tWest\nA4\tWest\n'
+                      'C4\t20\nA5\tGrand Total\nP11\t20\nD5\t100\nset S3\tWater\n'
+                      'D1\tWater\nE1\tGrand Total\nD4\t20\nE5\t100\nP11\t20\n'
+                      'save ods\nset T3\t25\nP11\t25\nD4\t25\nE5\t105\nsave gnumeric\n'
+                      'set T3\t30\nE5\t110\nP11\t30\nset R2\t123\nA5\t123\nE6\t110\n'
+                      'save ods\nset T2\t15\nB5\t15\nE6\t115\n')
+    subprocess.run([steps, script], check=True)
+
+    # Explicit average across regions and sum across products conflict only
+    # where the two subtotal entries meet. Matching functions still compute.
+    for column, expected, subtotal in [('sum', '', '50'), ('avg', '30', '25')]:
+        with zipfile.ZipFile(original) as src, zipfile.ZipFile(path, 'w') as out:
+            for name in src.namelist():
+                data = src.read(name)
+                if name == 'xl/p1.xml':
+                    for kind in ('avg', column):
+                        data = data.replace(b'<i t="grand"><x/></i>', f'<i t="{kind}"/>'.encode(), 1)
+                out.writestr(name, data)
+        script.write_text(f'open {path.name}\nset T3\t40\nC2\t40\nB4\t20\nC4\t40\n'
+                          f'D2\t{subtotal}\nD4\t{expected}\nsave ods\nD4\t{expected}\n')
+        subprocess.run([steps, script], check=True)

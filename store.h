@@ -470,6 +470,7 @@ bool workbook_append_sheet(Workbook *book, Sheet *sheet);
 bool workbook_pivot(void *state, const FormulaArea *table, const Value *measure,
                     const Value *pairs, int count, int32_t *row, int32_t *column);
 typedef struct FilterRows FilterRows;
+bool workbook_table_intersects(const Sheet *sheet, const WorkbookArea *area);
 const WorkbookLook *workbook_table_look(Workbook *book, const Sheet *sheet,
                                         int row, int col, const WorkbookLook *base);
 bool workbook_grow_tables(Workbook *book, Sheet *sheet, const WorkbookArea *area, FilterRows **before);

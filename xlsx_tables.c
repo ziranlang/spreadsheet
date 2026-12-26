@@ -413,6 +413,15 @@ static void resize_filter(Workbook *book, Sheet *sheet, WorkbookArea old,
   xml_free(&out);
 }
 
+bool workbook_table_intersects(const Sheet *sheet, const WorkbookArea *area) {
+  for (const XlsxTable *t = sheet->tables; t; t = t->next) {
+    if (workbook_areas_meet(&t->area, area)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /* Excel's adjacent entry rule. Keep immutable layouts with the sheet so
  * snapshots retain their own bounds. Never absorb a neighbouring table. */
 bool workbook_grow_tables(Workbook *book, Sheet *sheet, const WorkbookArea *edit,
