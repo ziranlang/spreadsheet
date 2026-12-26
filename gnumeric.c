@@ -1045,6 +1045,7 @@ const char *const filter_ops[6][3] = {
  * and mixtures with empty cells as a single typed extension. */
 bool filter_choice(Workbook *book, FilterField *field, const char *value, bool numeric) {
   if (!value) return false;
+  field->literal |= strpbrk(value, "*?~") != NULL;
   for (int i = 0; i < 2; i++) {
     if (!field->op[i]) {
       field->op[i] = "eq";
@@ -1072,7 +1073,7 @@ static void put_choice(XmlText *out, const char *value, bool numeric) {
 /* Checked against files saved by ssconvert 1.12. Value holds the type
  * number and ValueType holds the actual operand in this format. */
 void gnumeric_put_field(XmlText *out, const FilterField *field) {
-  if (field->first || (field->blanks && field->op[0])) {
+  if (field->first || (field->blanks && field->op[0]) || field->literal) {
     xml_put(out, "<zf:choices");
     xml_put_integer(out, "Index", field->index);
     xml_put_integer(out, "blank", field->blanks);

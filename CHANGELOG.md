@@ -6,7 +6,7 @@
 - Refresh grouped and filtered pivot results with explicit subtotals.
 
 - Refresh ATL_LAST formulas and dependent cells when a host supplies a tag feed.
-- Keep long filter lists and mixed blank selections through Gnumeric and ODS saves.
+- Update filtered rows after edits and paste, including long lists, blanks and top or bottom ranks.
 - Open overlapping Excel rule ranges, grouped shapes and package-linked pictures.
 - Refresh Excel pivot results after source edits, including after Gnumeric and ODS saves.
 - Recalculate sparse and array what-if tables, logarithmic fits, normality tests and time series after edits.

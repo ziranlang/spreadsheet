@@ -992,12 +992,15 @@ const char *workbook_export_text(Workbook *book, int32_t sheet, int32_t row,
 
 static bool put_cell(Workbook *book, int32_t at, Sheet *sheet, int32_t row,
                      int32_t column, Cell *cell) {
+  WorkbookArea area = {row, column, row, column};
+  FilterRows *before = workbook_filter_rows(book, at, &area);
   if (!workbook_store(book, &sheet->cells, row, column, cell)) {
+    free(before);
     return false;
   }
   workbook_touch(book, at, row, column);
-  WorkbookArea area = {row, column, row, column};
   workbook_refresh_pivots(book, at, &area);
+  workbook_refilter(book, at, &area, before);
   return !book->failed;
 }
 
@@ -1085,6 +1088,7 @@ bool workbook_set_array(Workbook *book, int32_t at, const WorkbookArea *area,
   if (!formula) {
     return false;
   }
+  FilterRows *before = workbook_filter_rows(book, at, area);
   ArrayPart part = {0, 0, area->bottom - area->top + 1, area->right - area->left + 1};
   for (int32_t row = area->top; row <= area->bottom && !book->failed; row++) {
     for (int32_t column = area->left; column <= area->right; column++) {
@@ -1098,6 +1102,7 @@ bool workbook_set_array(Workbook *book, int32_t at, const WorkbookArea *area,
   workbook_drop_formula(formula);
   workbook_unlink(book);
   workbook_refresh_pivots(book, at, area);
+  workbook_refilter(book, at, area, before);
   return workbook_changed(book);
 }
 

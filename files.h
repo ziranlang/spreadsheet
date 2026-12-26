@@ -179,7 +179,7 @@ typedef struct {
   FilterChoice *first, *last;
   int64_t index;
   const char *op[2], *value[2];
-  bool numeric[2], both, blanks, bucket, top, items;
+  bool numeric[2], both, blanks, bucket, top, items, literal;
   double count;
 } FilterField;
 

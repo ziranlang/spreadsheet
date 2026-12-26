@@ -451,6 +451,9 @@ Sheet *workbook_new_sheet(Workbook *book, const char *name);
 bool workbook_append_sheet(Workbook *book, Sheet *sheet);
 bool workbook_pivot(void *state, const FormulaArea *table, const Value *measure,
                     const Value *pairs, int count, int32_t *row, int32_t *column);
+typedef struct FilterRows FilterRows;
+FilterRows *workbook_filter_rows(Workbook *book,int sheet,const WorkbookArea *change);
+void workbook_refilter(Workbook *book,int at,const WorkbookArea *change,FilterRows *before);
 void workbook_shift_visuals(Workbook *book, Sheet *sheet, const FormulaEdit *edit);
 bool workbook_shift_ends(const FormulaEdit *edit, int32_t limit, int32_t *first, int32_t *last);
 void workbook_start_pivots(Workbook *book);

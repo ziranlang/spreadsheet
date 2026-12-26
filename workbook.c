@@ -1204,6 +1204,7 @@ static void zx_module_init(void) {
   zxv_load("./pictures.c");
   zxv_load("./shapes.c");
   zxv_load("./xlsx.c");
+  zxv_load("./filters.c");
   zxv_load("./visuals.c");
   zxv_load("./xlsx_pivots.c");
   zxv_load("./pivot_refresh.c");

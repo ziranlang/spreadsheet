@@ -120,6 +120,7 @@ bool workbook_paste(Workbook *book, int32_t at, int32_t row, int32_t column,
   }
   Sheet *sheet = good ? workbook_edit(book, at) : NULL;
   if (sheet) {
+    FilterRows *before = workbook_filter_rows(book, at, &area);
     int32_t changes = clip->cells.count;
     cursor = workbook_cursor(&old, &area);
     while (workbook_next(&cursor)) {
@@ -157,6 +158,7 @@ bool workbook_paste(Workbook *book, int32_t at, int32_t row, int32_t column,
       touch_all(book, at, &clip->cells, NULL, row, column);
     }
     workbook_refresh_pivots(book, at, &area);
+    workbook_refilter(book, at, &area, before);
   }
   workbook_drop_cells(book, &old);
   return sheet && workbook_changed(book);
