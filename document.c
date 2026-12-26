@@ -460,6 +460,7 @@ bool workbook_duplicate_sheet(Workbook *book, int32_t at, const char *name) {
   }
   /* What named the sheet itself now names the copy. */
   follow_cells(book, at + 1, NULL, book->sheets[at]->name, copy->name);
+  workbook_follow(book, at + 1, NULL, book->sheets[at]->name, copy->name);
   int32_t count = book->names ? book->names->count : 0;
   for (int32_t i = 0; i < count; i++) {
     const Name *item = &book->names->items[i];

@@ -293,6 +293,8 @@ static void follow_objects(Follower *follower, int32_t at) {
 bool workbook_follow(Workbook *book, int32_t at, const FormulaEdit *edit,
                      const char *old, const char *name) {
   for (int32_t i = 0; i < book->sheet_count && !book->failed; i++) {
+    /* A duplicate rewrites self-references on the new sheet only. */
+    if (!edit && at >= 0 && i != at) continue;
     Follower follower;
     memset(&follower, 0, sizeof follower);
     follower.book = book;

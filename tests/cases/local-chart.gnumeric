@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gnm:Workbook xmlns:gnm="http://www.gnumeric.org/v10.dtd">
+<gnm:SheetNameIndex><gnm:SheetName gnm:Rows="65536" gnm:Cols="256">Data</gnm:SheetName><gnm:SheetName>Other</gnm:SheetName></gnm:SheetNameIndex>
+<gnm:Sheets><gnm:Sheet><gnm:Name>Data</gnm:Name>
+<gnm:Styles><gnm:StyleRegion startRow="1" startCol="1" endRow="2" endCol="1"><gnm:Style><gnm:Condition Operator="2"><gnm:Expression0>IV65536+$B$1</gnm:Expression0></gnm:Condition></gnm:Style></gnm:StyleRegion></gnm:Styles>
+<gnm:Objects><gnm:SheetObjectGraph ObjectBound="B2:J16" Name="Local"><GogObject type="GogGraph"><GogObject role="Chart"><dimension id="0" type="GnmGODataVector">Data!$A$1:$A$3</dimension><dimension id="1" type="GnmGODataVector">Other!$B$1:$B$3</dimension></GogObject></GogObject></gnm:SheetObjectGraph></gnm:Objects>
+</gnm:Sheet><gnm:Sheet><gnm:Name>Other</gnm:Name></gnm:Sheet></gnm:Sheets></gnm:Workbook>

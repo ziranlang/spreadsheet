@@ -108,7 +108,7 @@ def programs(name: str) -> list[tuple[list[str], str | None]]:
     return [([sys.executable, str(HERE / "compare_xml.py"), str(BUILD / "xml")], None)]
 
 
-STEPS = "kept.txt follow.txt limits.txt distributions.txt finance.txt".split()
+STEPS = "kept.txt follow.txt limits.txt distributions.txt finance.txt duplicate.txt".split()
 SUITES = "random steps ods_formats ods_formulas files damaged hostile xml".split()
 
 

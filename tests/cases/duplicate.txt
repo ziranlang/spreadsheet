@@ -1,0 +1,11 @@
+open local-chart.gnumeric
+chart Data	Data!$A$1:$A$3 Other!$B$1:$B$3
+duplicate Data	Local
+chart Local	Local!$A$1:$A$3 Other!$B$1:$B$3
+chart Data	Data!$A$1:$A$3 Other!$B$1:$B$3
+undo
+chart Data	Data!$A$1:$A$3 Other!$B$1:$B$3
+duplicate Data	Local
+save gnumeric
+chart Local	Local!$A$1:$A$3 Other!$B$1:$B$3
+chart Data	Data!$A$1:$A$3 Other!$B$1:$B$3

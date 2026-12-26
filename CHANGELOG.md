@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep charts on duplicated sheets linked to the copied cells.
 - Recalculate financial formulas when editing and reopening workbooks.
 - Recalculate LET, FILTER and AGGREGATE, including hidden rows and nested totals.
 

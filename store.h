@@ -375,7 +375,8 @@ void workbook_give_objects(Workbook *book, Sheet *sheet, WorkbookObject *items,
                            int32_t count);
 /* Lets what stands in elements follow an edit: references in conditions, checks, links,
  * charts and controls, filters and page breaks. EDIT is an insertion or deletion on
- * sheet AT, or NULL when the sheet called OLD got a NAME or, with NULL, was deleted. */
+ * sheet AT, or NULL when the sheet called OLD got a NAME or, with NULL, was deleted.
+ * For a duplicate AT identifies the only sheet to rewrite. */
 bool workbook_follow(Workbook *book, int32_t at, const FormulaEdit *edit,
                      const char *old, const char *name);
 
