@@ -123,6 +123,10 @@ uint32_t workbook_revision(const Workbook *book);
 
 /* ------------------------------------------------------------------- sheets */
 
+/* Lists each unsupported parsed function once, in document order. */
+typedef void (*WorkbookFunctionVisit)(void *state, const char *name, size_t length);
+bool workbook_unsupported_functions(Workbook *book, WorkbookFunctionVisit visit,
+                                    void *state);
 int32_t workbook_sheet_count(const Workbook *book);
 const char *workbook_sheet_name(const Workbook *book, int32_t sheet);
 bool workbook_sheet_visible(const Workbook *book, int32_t sheet);

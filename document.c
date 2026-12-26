@@ -202,6 +202,87 @@ bool workbook_append_sheet(Workbook *book, Sheet *sheet) {
   return place_sheet(book, sheet, book->sheet_count);
 }
 
+/* Inspect the parsed calls, including unselected branches and defined names.
+ * A cached result can hide an unsupported call in the displayed cell value. */
+typedef struct MissingCall {
+  const char *name;
+  size_t length;
+  struct MissingCall *next;
+} MissingCall;
+
+typedef struct {
+  MissingCall *slots[256];
+  WorkbookFunctionVisit visit;
+  void *state;
+  FormulaArena *arena;
+} MissingCalls;
+
+static bool inspect_calls(MissingCalls *calls, const Formula *formula) {
+  const FormulaTree *tree = formula->tree->tree;
+  if (!tree->incomplete) {
+    return true;
+  }
+  for (int32_t i = 0; i < tree->token_count; i++) {
+    const FormulaToken *token = &tree->tokens[i];
+    if (token->kind != FORMULA_TOKEN_FUNCTION) {
+      continue;
+    }
+    const char *name = tree->text + token->start;
+    size_t length = token->end - token->start;
+    const FormulaFunction *function = formula_function(name, length);
+    if (function && function->run) {
+      continue;
+    }
+    if (function) {
+      name = function->name;
+      length = strlen(name);
+    }
+    unsigned hash = 0;
+    for (size_t j = 0; j < length; j++) {
+      hash = hash * 31 + ((unsigned char)name[j] | 32u);
+    }
+    MissingCall **slot = &calls->slots[hash % 256];
+    MissingCall *item = *slot;
+    while (item && formula_compare_text(item->name, item->length, name, length)) {
+      item = item->next;
+    }
+    if (item) {
+      continue;
+    }
+    item = formula_allocate(calls->arena, sizeof *item);
+    if (!item) {
+      return false;
+    }
+    *item = (MissingCall){name, length, *slot};
+    *slot = item;
+    calls->visit(calls->state, name, length);
+  }
+  return true;
+}
+
+bool workbook_unsupported_functions(Workbook *book, WorkbookFunctionVisit visit,
+                                    void *state) {
+  FormulaMark mark = formula_mark(&book->arena);
+  MissingCalls calls = {0};
+  calls.visit = visit;
+  calls.state = state;
+  calls.arena = &book->arena;
+  bool good = true;
+  for (int32_t i = 0; good && book->names && i < book->names->count; i++) {
+    good = inspect_calls(&calls, book->names->items[i].formula);
+  }
+  for (int32_t i = 0; good && i < book->sheet_count; i++) {
+    Cursor cursor = workbook_cursor(&book->sheets[i]->cells, NULL);
+    for (Cell *cell; good && (cell = workbook_next(&cursor));) {
+      if (cell->formula && (!cell->part || (!cell->part->row && !cell->part->column))) {
+        good = inspect_calls(&calls, cell->formula);
+      }
+    }
+  }
+  formula_release(&book->arena, mark);
+  return good;
+}
+
 int32_t workbook_sheet_count(const Workbook *book) {
   return book->sheet_count;
 }

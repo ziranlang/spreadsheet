@@ -8,3 +8,15 @@ A1	42
 B1	two & three
 A2	TRUE
 B2	#N/A
+unsupported	DDE
+new
+unsupported
+set A1	=IF(TRUE,1,_xlfn.DDE(1,2,3))
+set A2	=dde(1,2,3)
+set A3	=IF(TRUE,1,NEWFUNC(2))
+unsupported	DDE NEWFUNC
+set A1	=SUM(1,2)
+set A2	2
+unsupported	NEWFUNC
+undo
+unsupported	DDE NEWFUNC

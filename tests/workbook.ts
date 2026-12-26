@@ -73,11 +73,12 @@ function edits(): void {
   same("name", book.cellValue(1, 1, 0), 35);
   book.setCell(1, 2, 0, "=1/0");
   same("error", book.cellValue(1, 2, 0), { error: "#DIV/0!" });
-  book.setCell(1, 3, 0, "=BESSELJ(1,2)");
+  book.setCell(1, 3, 0, "=DDE(1,2,3)");
+  same("unsupported functions", book.unsupportedFunctions(), ["DDE"]);
   same(
     "not there yet",
     [book.cellText(1, 3, 0), book.cellDisplay(1, 3, 0)],
-    ["=BESSELJ(1,2)", "#UNSUPPORTED!"]
+    ["=DDE(1,2,3)", "#UNSUPPORTED!"]
   );
   book.free();
 }

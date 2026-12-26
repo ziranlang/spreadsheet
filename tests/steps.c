@@ -262,6 +262,19 @@ static bool refers(State *state, const char *kind, const char *place,
   return true;
 }
 
+static void collect_function(void *state,const char *name,size_t length) {
+  char *list=state;
+  size_t used = strlen(list);
+  if (used + length + 2 >= LINE) {
+    return;
+  }
+  if (used) {
+    list[used++] = ' ';
+  }
+  memcpy(list + used, name, length);
+  list[used + length] = 0;
+}
+
 static bool run_step(State *state, char *line) {
   char *value = strchr(line, '\t');
   if (value) {
@@ -281,6 +294,11 @@ static bool run_step(State *state, char *line) {
   }
   if (!state->book) {
     return false;
+  }
+  if (!strcmp(line, "unsupported")) {
+    char list[LINE] = "";
+    return workbook_unsupported_functions(state->book, collect_function, list) &&
+           !strcmp(list, value ? value : "");
   }
   if (!strcmp(line, "undo")) {
     return undo(state);

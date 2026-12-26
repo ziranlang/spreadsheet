@@ -129,6 +129,19 @@ static zx_value revision(zx_value self, zx_value arguments) {
   return zxv_number(workbook_revision(book_of(self)));
 }
 
+static void append_function(void *state, const char *name, size_t length) {
+  zxv_append(*(zx_value *)state, zxv_string_from_utf8(name, (unsigned int)length));
+}
+
+static zx_value unsupported_functions(zx_value self, zx_value arguments) {
+  (void)arguments;
+  zx_value list = zxv_array();
+  if (!workbook_unsupported_functions(book_of(self), append_function, &list)) {
+    zxv_throw(zxv_error(zxv_string("out of memory")));
+  }
+  return list;
+}
+
 static zx_value sheet_count(zx_value self, zx_value arguments) {
   (void)arguments;
   return zxv_number(workbook_sheet_count(book_of(self)));
@@ -1017,6 +1030,7 @@ static zx_value document(Workbook *book) {
   zx_value object = zxv_object();
   method(object, "free", zxv_bind(close_book, self));
   method(object, "revision", zxv_bind(revision, self));
+  method(object, "unsupportedFunctions", zxv_bind(unsupported_functions, self));
   method(object, "sheetCount", zxv_bind(sheet_count, self));
   method(object, "sheetName", zxv_bind(sheet_name, self));
   method(object, "sheetVisible", zxv_bind(sheet_visible, self));
@@ -1096,6 +1110,7 @@ static void zx_module_init(void) {
       "export interface Snapshot { cells: () => number; uri: () => string; release: () "
       "=> void; }\n"
       "export interface Workbook { free: () => void; revision: () => number; "
+      "unsupportedFunctions: () => string[]; "
       "sheetCount: () => number; sheetName: (sheet: number) => string; sheetVisible: "
       "(sheet: number) => boolean; setSheetVisible: (sheet: number, visible: boolean) "
       "=> boolean; addSheet: (name: string) => boolean; renameSheet: (sheet: number, "
