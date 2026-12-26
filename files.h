@@ -17,7 +17,7 @@ typedef struct {
 } Loader;
 
 /* Names of .gnumeric files, also used for WorkbookLook.rules and object elements. */
-enum { GNUMERIC = 1, PIVOT_XML = 100, VISUAL_XML = 101 };
+enum { GNUMERIC = 1, PIVOT_XML = 100, VISUAL_XML = 101, FILTER_XML = 102 };
 #define VISUAL_NAMESPACE "https://ziran-lang.org/spreadsheet/visuals/1"
 void put_visuals(XmlText *out, const Sheet *sheet);
 void read_visuals(Loader *loader, Sheet *sheet, XmlReader *xml);
@@ -170,13 +170,20 @@ unsigned gnumeric_read_changes(Workbook *book, XmlReader *xml, WorkbookLook *loo
  * in view and REST the first cell behind them, or both are NULL. */
 void gnumeric_put_view(XmlText *out, const WorkbookArea *corner,
                        const WorkbookArea *frozen, const WorkbookArea *rest);
+typedef struct FilterChoice {
+  struct FilterChoice *next;
+  const char *value;
+  bool numeric;
+} FilterChoice;
 typedef struct {
+  FilterChoice *first, *last;
   int64_t index;
   const char *op[2], *value[2];
   bool numeric[2], both, blanks, bucket, top, items;
   double count;
 } FilterField;
 
+bool filter_choice(Workbook *book, FilterField *field, const char *value, bool numeric);
 extern const char *const filter_ops[6][3];
 void gnumeric_put_field(XmlText *out, const FilterField *field);
 void gnumeric_put_filter(XmlText *out, const WorkbookArea *area, const XmlText *fields);

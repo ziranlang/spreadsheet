@@ -22,6 +22,7 @@ const XmlSpace gnumeric_spaces[] = {
     {"http://purl.org/dc/elements/1.1/", "dc", DUBLIN},
     {"http://www.w3.org/1999/xlink", "xlink", XLINK},
     {"http://openoffice.org/2004/office", "ooo", OPEN_OFFICE},
+    {"https://ziran-lang.org/spreadsheet/filters/1", "zf", FILTER_XML},
     {VISUAL_NAMESPACE, "zv", VISUAL_XML},
     {PIVOT_NAMESPACE, "zp", PIVOT_XML},
     {NULL, NULL, 0}};
@@ -1040,9 +1041,49 @@ const char *const filter_ops[6][3] = {
     {"lessThan", "lt", "<"}, {"lessThanOrEqual", "lte", "<="},
     {"greaterThan", "gt", ">"}, {"greaterThanOrEqual", "gte", ">="}};
 
+/* A Gnumeric expression has room for two comparisons. Keep longer OR lists
+ * and mixtures with empty cells as a single typed extension. */
+bool filter_choice(Workbook *book, FilterField *field, const char *value, bool numeric) {
+  if (!value) return false;
+  for (int i = 0; i < 2; i++) {
+    if (!field->op[i]) {
+      field->op[i] = "eq";
+      field->value[i] = value;
+      field->numeric[i] = numeric;
+      return true;
+    }
+  }
+  FilterChoice *item = formula_allocate(&book->arena, sizeof *item);
+  if (!item) { book->failed = true; return false; }
+  *item = (FilterChoice){NULL, value, numeric};
+  if (field->last) field->last->next = item;
+  else field->first = item;
+  field->last = item;
+  return true;
+}
+
+static void put_choice(XmlText *out, const char *value, bool numeric) {
+  xml_put(out, "<zf:item");
+  xml_put_attribute(out, "value", value);
+  xml_put_integer(out, "numeric", numeric);
+  xml_put(out, "/>");
+}
+
 /* Checked against files saved by ssconvert 1.12. Value holds the type
  * number and ValueType holds the actual operand in this format. */
 void gnumeric_put_field(XmlText *out, const FilterField *field) {
+  if (field->first || (field->blanks && field->op[0])) {
+    xml_put(out, "<zf:choices");
+    xml_put_integer(out, "Index", field->index);
+    xml_put_integer(out, "blank", field->blanks);
+    xml_put(out, ">");
+    for (int i = 0; i < 2 && field->op[i]; i++)
+      put_choice(out, field->value[i], field->numeric[i]);
+    for (FilterChoice *it = field->first; it; it = it->next)
+      put_choice(out, it->value, it->numeric);
+    xml_put(out, "</zf:choices>");
+    return;
+  }
   xml_put(out, "<gnm:Field");
   xml_put_integer(out, "Index", field->index);
   if (field->blanks) {

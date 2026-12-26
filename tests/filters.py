@@ -18,7 +18,7 @@ def filters(body):
     return f'<autoFilter ref="C3:H8">{body}</autoFilter>'
 
 
-def round_trip(tool, directory, body, expected, warning=False):
+def round_trip(tool, directory, body, expected, warning=False, choices=None):
     path = directory / 'input.xlsx'
     spaces = f'xmlns="{SHEET}" xmlns:r="{OFFICE}"'
     with zipfile.ZipFile(path, 'w') as out:
@@ -41,6 +41,10 @@ def round_trip(tool, directory, body, expected, warning=False):
                 assert area.get('Area') == 'C3:H8'
                 actual = [field.attrib for field in area.findall('{*}Field')]
                 assert actual == expected, (first, i, actual, expected)
+                if choices is not None:
+                    group, = area.findall('{*}choices')
+                    assert group.get('Index') == '0' and group.get('blank') == choices[0]
+                    assert [(x.get('value'), x.get('numeric')) for x in group] == choices[1]
             source = saved
 
 
@@ -64,11 +68,16 @@ if __name__ == '__main__':
             dict(Index='4', Type='bucket', top='0', items='0', rel_range='0', count='25'),
             dict(Index='5', Type='expr', Op0='eq', Value0='60', ValueType0='abc*')])
         round_trip(tool, Path(folder), pair, [bounds])
+        for blank in ('0', '1'):
+            values = '<filter val="A&amp;B"/><filter val="2"/><filter val="003"/><filter val="z"/>'
+            group = column(0, f'<filters blank="{blank}">{values}</filters>')
+            round_trip(tool, Path(folder), group + pair, [bounds], choices=(blank,
+                       [('A&B', '0'), ('2', '1'), ('003', '1'), ('z', '0')]))
+        round_trip(tool, Path(folder), column(0, '<filters blank="1"><filter val="x"/></filters>'),
+                   [], choices=('1', [('x', '0')]))
         round_trip(tool, Path(folder), column(0, '<filters><filter val="x"/>'
                    '<dateGroupItem year="2026"/></filters>') + pair, [bounds], True)
     for item in ('<dynamicFilter type="today"/>', '<colorFilter/>', '<iconFilter/>',
-                 '<filters blank="1"><filter val="x"/></filters>',
-                 '<filters><filter val="1"/><filter val="2"/><filter val="3"/></filters>',
                  '<customFilters><customFilter operator="unknown" val="3"/></customFilters>',
                  '<filters><filter/></filters>', '<top10 val="-1"/>'):
         check(tool, filters(column(0, item)), ['filterCriteria'])

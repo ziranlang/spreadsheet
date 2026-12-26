@@ -1242,6 +1242,32 @@ static void put_place(XmlText *out, const char *name, int64_t value) {
 
 /* ODF 1.3 part 3, table:filter. Columns are ANDed, with a nested group
  * for a column containing two comparisons. */
+/* ODF 1.3 part 3, table:filter-or. A blank is a separate alternative. */
+static void put_choices(XmlText *out, XmlReader *xml) {
+  int64_t index = xml_integer(xml_get(xml, XML_NONE, "Index"), -1);
+  if (index < 0) return;
+  int depth = xml->depth;
+  xml_put(out, "<table:filter-or>");
+  if (xml_true(xml_get(xml, XML_NONE, "blank"), false)) {
+    xml_put(out, "<table:filter-condition");
+    xml_put_integer(out, "table:field-number", index);
+    xml_put_attribute(out, "table:operator", "empty");
+    xml_put(out, "/>");
+  }
+  while (xml_child(xml, depth)) {
+    const char *value = xml_get(xml, XML_NONE, "value");
+    if (!xml_is(xml, FILTER_XML, "item") || !value) continue;
+    bool numeric = xml_true(xml_get(xml, XML_NONE, "numeric"), false);
+    xml_put(out, "<table:filter-condition");
+    xml_put_integer(out, "table:field-number", index);
+    xml_put_attribute(out, "table:operator", "=");
+    xml_put_attribute(out, "table:data-type", numeric ? "number" : "text");
+    xml_put_attribute(out, "table:value", value);
+    xml_put(out, "/>");
+  }
+  xml_put(out, "</table:filter-or>");
+}
+
 static void put_filter_field(XmlText *out, XmlReader *xml) {
   int64_t index = xml_integer(xml_get(xml, XML_NONE, "Index"), -1);
   const char *type = xml_get(xml, XML_NONE, "Type");
@@ -1346,7 +1372,11 @@ static void put_view(OdsOutput *out, XmlText *to, XmlText *filters, int32_t inde
         XmlText fields = nothing;
         int count = 0;
         while (xml_child(xml, depth + 1)) {
-          if (xml_is(xml, GNUMERIC, "Field")) {
+          if (xml_is(xml, FILTER_XML, "choices")) {
+            size_t start = fields.length;
+            put_choices(&fields, xml);
+            count += fields.length > start;
+          } else if (xml_is(xml, GNUMERIC, "Field")) {
             size_t start = fields.length;
             put_filter_field(&fields, xml);
             count += fields.length > start;

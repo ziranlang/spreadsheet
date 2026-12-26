@@ -954,11 +954,16 @@ static bool read_criteria(Input *in, FilterField *field) {
   field->blanks = !custom && flag_of(in, "blank", false);
   int n = 0;
   while (xml_child(in->xml, 4)) {
-    if (n == 2 || field->blanks || !named(in, custom ? "customFilter" : "filter")) {
+    if ((custom && n == 2) || !named(in, custom ? "customFilter" : "filter")) {
       return false;
     }
     const char *val = attribute(in, "val");
-    field->op[n] = custom ? filter_operator(attribute(in, "operator")) : "eq";
+    if (!custom) {
+      if (!val || !filter_choice(in->book, field, keep(in, val), isfinite(xml_number(val, NAN)))) return false;
+      n++;
+      continue;
+    }
+    field->op[n] = filter_operator(attribute(in, "operator"));
     if (!val || !field->op[n] || !(field->value[n] = keep(in, val))) {
       return false;
     }

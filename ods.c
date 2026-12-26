@@ -1912,7 +1912,17 @@ static bool read_filter_group(Input *in, XmlText *fields, int width, int level) 
         return false;
       }
     } else {
-      if (index < 0 || index >= width || terms == 2 || field.blanks || field.bucket ||
+      if (index < 0 || index >= width) return false;
+      const char *op = table(in, "operator");
+      if (either && !field.bucket && in_table(in, "filter-condition") && op &&
+          (!field.op[0] || !strcmp(field.op[0], "eq")) &&
+          (!field.op[1] || !strcmp(field.op[1], "eq")) &&
+          (!strcmp(op, "empty") || !strcmp(op, "="))) {
+        const char *type = table(in, "data-type");
+        if (!strcmp(op, "empty")) field.blanks = true;
+        else if (!filter_choice(in->book, &field, keep(in, table(in, "value")),
+                                type && !strcmp(type, "number"))) return false;
+      } else if (terms >= 2 || field.blanks || field.bucket ||
           !read_filter_term(in, &field, terms)) {
         return false;
       }

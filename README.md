@@ -56,8 +56,10 @@ and new categories that require a different layout raise `pivotTable` in
 and whether to hide the value. Numeric, min/max, percent and percentile thresholds
 follow edits. Gnumeric and ODS saves retain these rules in a Workbook extension
 that other editors may drop. Formula thresholds and unsupported Excel rules still
-raise import warnings. Some filter criteria, chart kinds, grouped shapes and linked
-pictures remain unsupported. OpenDocument has
+raise import warnings. Long filter lists and mixed blank selections use native ODS conditions and a
+Gnumeric extension. Nested drawing groups are flattened. Linked pictures resolve
+only inside the package. External links, unsupported transforms, newer chart kinds
+and unsupported filter criteria still raise warnings. OpenDocument has
 no place for some looks of `.gnumeric` files, such as a distributed alignment.
 
 A document holds up to 16,777,216 rows, 16,384 columns and 16,777,216 cells. Its texts
