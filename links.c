@@ -1010,6 +1010,11 @@ static bool describe(void *state, int32_t sheet, int32_t row, int32_t column,
     info->tree = cell->formula->tree->tree;
     info->row_shift = row - cell->formula->row;
     info->column_shift = column - cell->formula->column;
+    info->array = cell->formula->array;
+    if (cell->part) {
+      info->array_row = cell->part->row;
+      info->array_column = cell->part->column;
+    }
     info->formula = text.text;
     info->formula_length = (uint32_t)text.length;
     const FormulaTree *tree = cell->formula->tree->tree;

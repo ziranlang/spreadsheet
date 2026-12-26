@@ -50,3 +50,24 @@ D1	25
 D2	20
 D4	11
 B2	21
+open array-model.gnumeric
+set E1	=MULTIPLE.OPERATIONS(C2,A2,7)
+set E2	=MULTIPLE.OPERATIONS(D1,A1,4)
+set E3	=SUM(A:A)
+set E4	=MULTIPLE.OPERATIONS(E3,A1000000,6)
+C2	50
+D1	77
+E1	70
+E2	99
+E4	13
+save gnumeric
+E1	70
+E2	99
+E4	13
+save ods
+set A2	3
+C2	30
+D1	55
+E1	70
+E2	77
+E4	11

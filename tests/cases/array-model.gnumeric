@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gnm:Workbook xmlns:gnm="http://www.gnumeric.org/v10.dtd"><gnm:Sheets><gnm:Sheet>
+<gnm:Name>Model</gnm:Name><gnm:Cells>
+<gnm:Cell Row="0" Col="0" ValueType="40">2</gnm:Cell>
+<gnm:Cell Row="1" Col="0" ValueType="40">5</gnm:Cell>
+<gnm:Cell Row="0" Col="1" Rows="2" Cols="2">=A1:A2*{1,10}</gnm:Cell>
+<gnm:Cell Row="0" Col="3">=SUM(B1:C2)</gnm:Cell>
+</gnm:Cells></gnm:Sheet></gnm:Sheets></gnm:Workbook>

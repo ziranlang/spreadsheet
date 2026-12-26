@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Keep Excel pivots across Gnumeric and ODS saves, including grouped months and report filters.
-- Recalculate what-if tables, logarithmic fits, normality tests and time series after edits.
+- Recalculate sparse and array what-if tables, logarithmic fits, normality tests and time series after edits.
 - Report known Excel import omissions and recalculate additional scientific and matrix functions.
 - List unsupported functions in formulas and defined names for document editors.
 - Recalculate bonds, calendar dates, complex arithmetic and probability formulas after edits.
