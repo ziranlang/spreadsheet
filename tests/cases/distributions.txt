@@ -1,0 +1,41 @@
+# Compare rounded probabilities independently of the host's number formatting.
+# Reference values from mpmath, as in Formula tests/cases/distributions.txt.
+new
+set A1	1
+set A2	2
+set A3	3
+set B1	2
+set B2	4
+set B3	8
+set C1	=TEXT(_xlfn.NORM.DIST(A1,0,1,TRUE),"0.00000000")
+set C2	=TEXT(_xlfn.T.TEST(A1:A3,B1:B3,2,1),"0.00000000")
+set C3	=NORM.DIST(A1,0,0,FALSE)
+set C4	=T.TEST(A1:A3,B1:B2,2,1)
+set C5	=REGEXTEST("abc42","[0-9]+")
+set C6	=REGEXEXTRACT("abc42","[0-9]+")
+set C7	=REGEXREPLACE("abc42","[0-9]+","!")
+C1	0.84134475
+C2	0.15672596
+C3	#NUM!
+C4	#N/A
+C5	TRUE
+C6	42
+C7	abc!
+save gnumeric
+C1	0.84134475
+C2	0.15672596
+C3	#NUM!
+C4	#N/A
+C5	TRUE
+C6	42
+C7	abc!
+set B3	6
+C2	0.07417990
+set A1	0
+C1	0.50000000
+save ods
+C1	0.50000000
+C3	#NUM!
+C4	#N/A
+set A1	1
+C2	0.07417990

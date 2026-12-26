@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Recalculate normal probabilities and t-tests after edits and reopening saved files.
 - Read Excel chart gaps, overlap and doughnut hole sizes written with a percent sign.
 - Recalculate supported Excel regex formulas after edits, copying and reopening.
 - Keep workbooks with formulas, looks, sheets, names, copying and undo.
