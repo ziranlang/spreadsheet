@@ -20,7 +20,7 @@ def worksheet(rows):
     return text + '</sheetData></worksheet>'
 
 
-def write(path):
+def write(path, grow=False):
     with zipfile.ZipFile(path, 'w') as out:
         out.writestr('_rels/.rels', relations(('officeDocument', 'xl/workbook.xml')))
         out.writestr('xl/workbook.xml', f'<workbook xmlns="{SHEET}" xmlns:r="{OFFICE}"><sheets>'
@@ -30,14 +30,17 @@ def write(path):
                      '</definedNames></workbook>')
         out.writestr('xl/_rels/workbook.xml.rels', relations(('worksheet', 'main.xml'),
                                                               ('worksheet', 'data.xml')))
-        out.writestr('xl/main.xml', worksheet([[
+        main = worksheet([[
             'SUM(Sales[Price])', 'SUM(sales[[#Data],[Units]:[Price]])',
             'SUM(Sales[[#Totals],[Price]])', 'SUM(Prices)', 'SUM(Sales)',
             'SUM(Sales[[#Headers],[Units]])', 'SUM(Sales[[#All],[Price]])',
             '"Sales[Price]"', 'SUM(Sales[Gross amount])', 'SUM(Sales[Tax \'#])', 2], [1]]).replace('</worksheet>',
                      '<autoFilter ref="A1:B2"><filterColumn colId="0"><filters><filter val="1"/>'
                      '</filters></filterColumn><filterColumn colId="1"><dynamicFilter type="unknown"/>'
-                     '</filterColumn></autoFilter></worksheet>'))
+                     '</filterColumn></autoFilter></worksheet>')
+        if grow:
+            main = main.replace('SUM(Sales[[#Totals],[Price]])', "SUM('Raw data'!$B$2:$B$4)")
+        out.writestr('xl/main.xml', main)
         out.writestr('xl/data.xml', worksheet([[100, 200, 0, 0], ['Main!K1', 5, '[@Units]*[@Price]', 1],
                                                [3, 7, 'Sales[[#This Row],[Units]]*[@[Price]]', 2],
                                                [5, 12, 31, 3]]).replace('</worksheet>',
@@ -46,7 +49,7 @@ def write(path):
                      '</filterColumn></autoFilter></worksheet>'))
         out.writestr('xl/_rels/data.xml.rels', relations(('table', 'sales.xml')))
         out.writestr('xl/sales.xml', f'<table xmlns="{SHEET}" name="Sales" displayName="Sales" '
-                     'ref="A1:D4" totalsRowCount="1"><autoFilter ref="A1:D3">'
+                     f'ref="A1:D4" totalsRowCount="{int(not grow)}"><autoFilter ref="A1:D{4 if grow else 3}">'
                      '<filterColumn colId="0"><filters><filter val="2"/><filter val="3"/>'
                      '</filters></filterColumn></autoFilter><tableColumns count="4">'
                      '<tableColumn name="Units"/><tableColumn name="Price"/>'
@@ -60,3 +63,5 @@ if __name__ == '__main__':
         path = pathlib.Path(folder) / 'structured.xlsx'
         write(path)
         subprocess.run([tool, path], check=True)
+        write(path, True)
+        subprocess.run([tool, path, "growth"], check=True)

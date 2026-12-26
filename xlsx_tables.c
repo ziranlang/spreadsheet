@@ -7,7 +7,6 @@
 struct XlsxTable {
   XlsxTable *next;
   const char *name;
-  const Sheet *sheet;
   WorkbookArea area;
   int headers, totals;
   const char **columns;
@@ -17,7 +16,7 @@ static const char *table_attr(XmlReader *xml, const char *key) {
   return xml_get(xml, XML_NONE, key);
 }
 
-void xlsx_read_table(Package *p, Sheet *sheet, XlsxTable **tables) {
+void xlsx_read_table(Package *p, Sheet *sheet) {
   XmlReader *xml = p->xml;
   Workbook *book = p->book;
   WorkbookArea a;
@@ -36,16 +35,19 @@ void xlsx_read_table(Package *p, Sheet *sheet, XlsxTable **tables) {
   if (!loader_room(p->loader, sizeof(XlsxTable) + width * sizeof(char *))) {
     return;
   }
-  XlsxTable *table = workbook_obtain(book, sizeof *table);
+  XlsxTable *table = formula_allocate(&book->table_storage, sizeof *table);
   if (!table) {
+    book->failed = true;
     return;
   }
   table->name = workbook_text(book, name, strlen(name));
-  table->sheet = sheet;
   table->area = a;
   table->headers = h;
   table->totals = t;
-  table->columns = workbook_obtain(book, width * sizeof(char *));
+  table->columns = formula_allocate(&book->table_storage, width * sizeof(char *));
+  if (!table->columns) {
+    book->failed = true;
+  }
   while (!book->failed && xml_child(xml, 1)) {
     if (!xml_is(xml, MAIN, "tableColumns")) {
       continue;
@@ -53,27 +55,16 @@ void xlsx_read_table(Package *p, Sheet *sheet, XlsxTable **tables) {
     while (xml_child(xml, 2)) {
       const char *key = table_attr(xml, "name");
       if (!xml_is(xml, MAIN, "tableColumn") || !key || !*key || n >= width) {
-        goto invalid;
+        return;
       }
       table->columns[n++] = workbook_text(book, key, strlen(key));
     }
   }
   if (!book->failed && !xml->problem && n == width) {
-    table->next = *tables;
-    *tables = table;
+    table->next = sheet->tables;
+    sheet->tables = table;
+    book->has_tables = true;
     return;
-  }
-invalid:
-  free(table->columns);
-  free(table);
-}
-
-void xlsx_free_tables(XlsxTable *table) {
-  while (table) {
-    XlsxTable *next = table->next;
-    free(table->columns);
-    free(table);
-    table = next;
   }
 }
 
@@ -115,8 +106,8 @@ static void table_corner(FormulaText *out, int row, int col, bool current) {
 }
 
 /* Parse a single selector, including nested labels and quoted punctuation. */
-static size_t selector(const XlsxTable *table, const char *s, size_t n, int row,
-                       XmlText *out) {
+static size_t selector(const XlsxTable *table, const char *sheet_name, const char *s,
+                       size_t n, int row, XmlText *out) {
   enum { HEADER = 1, DATA = 2, TOTAL = 4, CURRENT = 8 };
 
   int flags = 0, columns = 0;
@@ -226,7 +217,7 @@ static size_t selector(const XlsxTable *table, const char *s, size_t n, int row,
   }
   FormulaArena arena = {0};
   FormulaText text = {.arena = &arena};
-  formula_append_sheet(&text, table->sheet->name, strlen(table->sheet->name));
+  formula_append_sheet(&text, sheet_name, strlen(sheet_name));
   formula_append(&text, "!", 1);
   table_corner(&text, a.top, a.left, flags == CURRENT);
   if (a.top != a.bottom || a.left != a.right) {
@@ -242,10 +233,11 @@ static size_t selector(const XlsxTable *table, const char *s, size_t n, int row,
   return i + 1;
 }
 
-void xlsx_table_formula(XmlText *out, const XlsxTable *tables, const Sheet *sheet,
-                        int row, int col, const char *s, size_t n) {
+static bool resolve(XmlText *out, Workbook *book, const Sheet *sheet, int row, int col,
+                    const char *s, size_t n) {
   size_t start = 0, i = 0;
-  while (i < n && tables) {
+  bool changed = false;
+  while (i < n) {
     if (s[i] == '"' || s[i] == '\'') {
       char q = s[i++];
       while (i < n) {
@@ -268,25 +260,30 @@ void xlsx_table_formula(XmlText *out, const XlsxTable *tables, const Sheet *shee
     }
     bool implicit = i == at;
     const XlsxTable *found = NULL;
+    const char *sheet_name = NULL;
     if ((!at || !strchr("!]", s[at - 1])) && (i == n || !strchr("(!", s[i]))) {
-      for (const XlsxTable *t = tables; t; t = t->next) {
-        if (implicit
-                ? (t->sheet == sheet && row >= t->area.top && row <= t->area.bottom &&
-                   col >= t->area.left && col <= t->area.right)
-                : same_label(t->name, s + at, i - at)) {
-          if (found) {
-            found = NULL;
-            break;
+      for (int k = 0; k < book->sheet_count; k++) {
+        const Sheet *owner = book->sheets[k];
+        for (const XlsxTable *t = owner->tables; t; t = t->next) {
+          if (implicit
+                  ? (owner == sheet && row >= t->area.top && row <= t->area.bottom &&
+                     col >= t->area.left && col <= t->area.right)
+                  : same_label(t->name, s + at, i - at)) {
+            if (found) {
+              return false;
+            }
+            found = t;
+            sheet_name = owner->name;
           }
-          found = t;
         }
       }
     }
     if (found) {
       xml_put_bytes(out, s + start, at - start);
       start = at;
-      size_t used = selector(found, s + i, n - i, row, out);
+      size_t used = selector(found, sheet_name, s + i, n - i, row, out);
       if (used) {
+        changed = true;
         i += used - 1;
         start = i;
         continue;
@@ -308,4 +305,132 @@ void xlsx_table_formula(XmlText *out, const XlsxTable *tables, const Sheet *shee
     }
   }
   xml_put_bytes(out, s + start, n - start);
+  return changed;
+}
+
+Formula *workbook_table_formula(Workbook *book, const Sheet *sheet, const char *text,
+                                size_t length, int row, int col, bool array) {
+  if (!book->has_tables) {
+    return NULL;
+  }
+  XmlText out = {0};
+  Formula *result = NULL;
+  if (resolve(&out, book, sheet, sheet ? row : -1, col, text, length) && !out.failed) {
+    result = workbook_new_formula(book, out.text, out.length, row, col, array);
+    if (result) {
+      result->structured = workbook_text(book, text, length);
+    }
+  }
+  if (out.failed) {
+    book->failed = true;
+  }
+  xml_free(&out);
+  return result;
+}
+
+/* ECMA-376 18.5.1.2 autoFilter excludes the totals row. Change only the
+ * matching complete filter in our generated Gnumeric representation. */
+static void resize_filter(Workbook *book, Sheet *sheet, WorkbookArea old,
+                          WorkbookArea next) {
+  if (!sheet->filtered || !sheet->after) {
+    return;
+  }
+  XmlText key = {0}, out = {0};
+  xml_put(&key, "<gnm:Filter Area=\"");
+  put_area(&key, &old);
+  xml_put(&key, "\"");
+  const char *p = key.failed ? NULL : strstr(sheet->after, key.text);
+  if (p) {
+    xml_put_bytes(&out, sheet->after, p - sheet->after);
+    xml_put(&out, "<gnm:Filter Area=\"");
+    put_area(&out, &next);
+    xml_put(&out, p + key.length - 1);
+    if (!out.failed) {
+      sheet->after = workbook_text(book, out.text, out.length);
+    }
+  }
+  if (key.failed || out.failed) {
+    book->failed = true;
+  }
+  xml_free(&key);
+  xml_free(&out);
+}
+
+/* Excel's adjacent entry rule. Keep immutable layouts with the sheet so
+ * snapshots retain their own bounds. Never absorb a neighbouring table. */
+bool workbook_grow_tables(Workbook *book, Sheet *sheet, const WorkbookArea *edit,
+                          FilterRows **before) {
+  for (XlsxTable *t = sheet->tables; t; t = t->next) {
+    WorkbookArea a = t->area, b = a;
+    if (!t->totals && edit->top == a.bottom + 1 && edit->left >= a.left &&
+        edit->right <= a.right) {
+      b.bottom = edit->bottom;
+    } else if (edit->left == a.right + 1 && edit->top >= a.top &&
+               edit->bottom <= a.bottom) {
+      b.right = edit->right;
+    } else {
+      continue;
+    }
+    for (XlsxTable *other = sheet->tables; other; other = other->next) {
+      WorkbookArea o = other->area;
+      if (other != t && o.left <= b.right && o.right >= b.left && o.top <= b.bottom &&
+          o.bottom >= b.top) {
+        return false;
+      }
+    }
+    XlsxTable **link = &sheet->tables;
+    for (;;) {
+      XlsxTable *old = *link,
+                *copy = formula_allocate(&book->table_storage, sizeof *copy);
+      if (!copy) {
+        book->failed = true;
+        return false;
+      }
+      *copy = *old;
+      *link = copy;
+      if (old == t) {
+        break;
+      }
+      link = &copy->next;
+    }
+    XlsxTable *next = *link;
+    if (b.right > a.right) {
+      int width = a.right - a.left + 1;
+      next->columns = formula_allocate(&book->table_storage,
+                                       (b.right - b.left + 1) * sizeof(char *));
+      if (!next->columns) {
+        book->failed = true;
+        return false;
+      }
+      memcpy(next->columns, t->columns, width * sizeof(char *));
+      for (int c = a.right + 1; c <= b.right; c++) {
+        const Cell *cell = workbook_find(&sheet->cells, a.top, c);
+        const char *label =
+            t->headers && cell && !cell->formula && cell->value.kind == FORMULA_TEXT
+                ? cell->value.as.text
+                : NULL;
+        char generated[32];
+        int id = c - a.left + 1;
+        while (!label || !*label || table_column(next, label, strlen(label)) >= 0) {
+          snprintf(generated, sizeof generated, "Column%d", id++);
+          label = generated;
+        }
+        next->columns[c - a.left] = workbook_text(book, label, strlen(label));
+        if (book->failed) {
+          return false;
+        }
+        next->area.right = c;
+      }
+    }
+    next->area = b;
+    a.bottom -= t->totals;
+    b.bottom -= t->totals;
+    const char *previous = sheet->after;
+    resize_filter(book, sheet, a, b);
+    if (previous != sheet->after && b.bottom > a.bottom) {
+      workbook_filter_extension(book, sheet, a.bottom + 1, b.bottom, before);
+    }
+    return true;
+  }
+  return false;
 }

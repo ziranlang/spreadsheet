@@ -80,7 +80,6 @@ typedef struct {
   NameEntry *names;
   int32_t name_count, name_room;
   XmlText scratch;
-  XlsxTable *tables;
   Sheet *current;
 } Input;
 
@@ -314,12 +313,10 @@ static Formula *make_formula(Input *in, const char *text, size_t length, int32_t
                              int32_t column, bool array) {
   const XmlText *formula = plain_formula(in, text, length);
   if (formula->failed) return NULL;
-  if (!in->tables) return loader_formula(in->loader,formula->text,formula->length,row,column,array);
-  XmlText resolved = {0};
-  xlsx_table_formula(&resolved, in->tables, in->current, row, column, formula->text, formula->length);
-  Formula *result = resolved.failed ? NULL : loader_formula(in->loader, resolved.text, resolved.length,row,column,array);
-  xml_free(&resolved);
-  return result;
+  Formula *result = workbook_table_formula(in->book, in->current, formula->text,
+                                           formula->length, row, column, array);
+  return result ? result : loader_formula(in->loader, formula->text, formula->length,
+                                          row, column, array);
 }
 
 /* -------------------------------------------------------------------- one sheet */
@@ -1353,10 +1350,9 @@ static bool add_names(Input *in, int32_t home) {
     if ((local ? name->sheet : -1) != home || name->text.failed) {
       continue;
     }
-    XmlText resolved = {0};
-    xlsx_table_formula(&resolved, in->tables, NULL, -1, -1, name->text.text, name->text.length);
-    Formula *formula = resolved.failed ? NULL : loader_formula(in->loader, resolved.text, resolved.length, 0, 0, false);
-    xml_free(&resolved);
+    Formula *formula = workbook_table_formula(book, NULL, name->text.text,
+                                               name->text.length, 0, 0, false);
+    if (!formula) formula = loader_formula(in->loader, name->text.text, name->text.length, 0, 0, false);
     good = loader_name(in->loader, name->name, local ? book->sheets[home]->id : -1,
                        formula);
   }
@@ -1412,7 +1408,7 @@ static bool read_all(Input *in, const char *main) {
       if (strcmp(link->type, "table")) continue;
       book->xlsx_omissions |= OMIT_TABLE;
       if (!link->external && package_open(in->package, link->target, xlsx_spaces))
-        xlsx_read_table(in->package, book->sheets[at], &in->tables);
+        xlsx_read_table(in->package, book->sheets[at]);
     }
   }
   /* Names of the whole document first, then those of each sheet. */
@@ -1457,7 +1453,6 @@ bool workbook_read_xlsx(Loader *loader, Package *package) {
   free(relations.items);
   free(in.texts);
   for (int i = 0; i < in.sheet_count; i++) free(in.sheets[i].links.items);
-  xlsx_free_tables(in.tables);
   free(in.sheets);
   free(in.names);
   return good;

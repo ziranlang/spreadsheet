@@ -157,6 +157,8 @@ bool workbook_paste(Workbook *book, int32_t at, int32_t row, int32_t column,
       touch_all(book, at, &old, &area, 0, 0);
       touch_all(book, at, &clip->cells, NULL, row, column);
     }
+    if (clip->cells.count && workbook_grow_tables(book, sheet, &area, &before))
+      workbook_rebind_tables(book);
     workbook_refresh_pivots(book, at, &area);
     workbook_refilter(book, at, &area, before);
   }

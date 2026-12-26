@@ -27,6 +27,7 @@ struct Formula {
   Tree *tree;
   int32_t row, column;
   bool array;
+  const char *structured;
   /* What this formula became in the edit numbered STAMP. */
   Formula *next;
   uint32_t stamp;
@@ -182,6 +183,7 @@ typedef struct {
   struct Visual *visuals;
   const struct Pivot *pivots;
   bool incomplete_pivots;
+  struct XlsxTable *tables;
 } Sheet;
 
 typedef struct {
@@ -315,7 +317,8 @@ struct Workbook {
   Arena arena;
   Arena answers;
   /* Immutable pivot layouts shared by sheet copies and undo states. */
-  Arena pivot_storage, visual_storage;
+  Arena pivot_storage, visual_storage, table_storage;
+  bool has_tables;
   uint64_t visual_generation;
   bool has_pivots, pivot_formulas, has_filters;
   /* What WORKBOOK_RESULTS limits: the calculated texts of all cells and snapshots. */
@@ -454,6 +457,11 @@ bool workbook_append_sheet(Workbook *book, Sheet *sheet);
 bool workbook_pivot(void *state, const FormulaArea *table, const Value *measure,
                     const Value *pairs, int count, int32_t *row, int32_t *column);
 typedef struct FilterRows FilterRows;
+bool workbook_grow_tables(Workbook *book, Sheet *sheet, const WorkbookArea *area, FilterRows **before);
+void workbook_filter_extension(Workbook *book, Sheet *sheet, int first, int last, FilterRows **before);
+Formula *workbook_table_formula(Workbook *book, const Sheet *sheet, const char *text,
+                               size_t length, int row, int col, bool array);
+void workbook_rebind_tables(Workbook *book);
 void workbook_start_filters(Workbook *book);
 void workbook_drop_filters(FilterRows *rows);
 FilterRows *workbook_filter_rows(Workbook *book,int sheet,const WorkbookArea *change);

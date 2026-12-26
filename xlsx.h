@@ -20,10 +20,7 @@ enum {
 
 extern const XmlSpace xlsx_spaces[];
 typedef struct XlsxTable XlsxTable;
-void xlsx_read_table(Package *package, Sheet *sheet, XlsxTable **tables);
-void xlsx_free_tables(XlsxTable *tables);
-void xlsx_table_formula(XmlText *out, const XlsxTable *tables, const Sheet *sheet,
-                        int row, int column, const char *text, size_t length);
+void xlsx_read_table(Package *package, Sheet *sheet);
 
 enum {
   OMIT_COLOR_SCALE = 1,

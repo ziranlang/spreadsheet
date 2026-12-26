@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Expand imported Excel tables on adjacent edits and pastes, updating structured references and filters.
 - Save plain workbooks as XLSX and refuse replacements when package content cannot be preserved.
 - Warn about skipped Excel chart extensions, stock and surface plots, and broken chart links.
 - Filter edits by date groups, calendar periods, averages, colors and icons.

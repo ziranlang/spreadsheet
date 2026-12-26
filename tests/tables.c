@@ -41,7 +41,7 @@ static void check(Workbook *book) {
 }
 
 int main(int argc, char **argv) {
-  assert(argc == 2);
+  assert(argc == 2 || argc == 3);
   FILE *f = fopen(argv[1], "rb");
   assert(f);
   unsigned char bytes[16384];
@@ -50,6 +50,42 @@ int main(int argc, char **argv) {
   fclose(f);
   const char *problem = NULL;
   Workbook *book = workbook_open(NULL, bytes, n, &problem);
+  if (argc == 3) {
+    expect(book, 0, "24");
+    WorkbookStep *step = workbook_snapshot(book);
+    assert(workbook_set_cell(book, 1, 4, 1, "8", 1));
+    assert(workbook_hidden(book, 1, true, 4));
+    expect(book, 0, "32");
+    expect(book, 2, "24");
+    expect(book, 3, "32");
+    expect(book, 6, "232");
+    assert(workbook_set_cell(book, 1, 4, 0, "3", 1));
+    assert(!workbook_hidden(book, 1, true, 4));
+    assert(workbook_set_cell(book, 1, 4, 2, "=[@Units]*[@Price]", 18));
+    expect(book, 8, "86");
+    assert(workbook_set_cell(book, 1, 0, 4, "Bonus", 5));
+    assert(workbook_set_cell(book, 1, 1, 4, "9", 1));
+    const char *formula = "=SUM(Sales[Bonus])";
+    assert(workbook_set_cell(book, 0, 0, 9, formula, strlen(formula)));
+    expect(book, 9, "9");
+    expect(book, 4, "146");
+    assert(workbook_restore(book, step));
+    workbook_step_free(book, step);
+    expect(book, 0, "24");
+    assert(workbook_set_cell(book, 1, 5, 1, "4", 1));
+    expect(book, 0, "24");
+    WorkbookArea source = {1, 0, 2, 1};
+    WorkbookClip *clip = workbook_copy(book, 1, &source);
+    assert(clip && workbook_paste(book, 1, 4, 0, clip));
+    workbook_clip_free(clip);
+    expect(book, 0, "36");
+    expect(book, 2, "24");
+    assert(workbook_set_cell(book, 1, 6, 2, "=[@Units]+1", 11));
+    expect(book, 8, "63");
+    workbook_free(book);
+    puts("Table growth, fixed ranges, names, current row and undo passed");
+    return 0;
+  }
   check(book);
   for (int format = WORKBOOK_GNUMERIC; format <= WORKBOOK_ODS; format++) {
     unsigned char *saved = workbook_save(book, format, &n);

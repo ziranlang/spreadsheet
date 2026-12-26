@@ -67,6 +67,7 @@ void workbook_free(Workbook *book) {
   formula_arena_free(&book->arena);
   formula_arena_free(&book->answers);
   formula_arena_free(&book->visual_storage);
+  formula_arena_free(&book->table_storage);
   formula_arena_free(&book->pivot_storage);
   formula_tree_free(book->asked);
   free(book);
@@ -522,6 +523,7 @@ bool workbook_duplicate_sheet(Workbook *book, int32_t at, const char *name) {
     return false;
   }
   copy->id = book->next_id++;
+  copy->tables = NULL;
   copy->visible = true;
   copy->name = workbook_text(book, name, strlen(name));
   if (!copy->name) {
@@ -990,8 +992,51 @@ const char *workbook_export_text(Workbook *book, int32_t sheet, int32_t row,
   return answer(&text, length);
 }
 
+/* Recompile only selectors, never ordinary references to coincident ranges.
+ * Keep the original formula origin for shared and pasted relative references. */
+static Formula *rebind(Workbook *book, const Sheet *sheet, const Formula *f) {
+  if (!f || !f->structured) {
+    return NULL;
+  }
+  return workbook_table_formula(book, sheet, f->structured, strlen(f->structured),
+                                f->row, f->column, f->array);
+}
+
+void workbook_rebind_tables(Workbook *book) {
+  workbook_unlink(book);
+  Names *names = book->names ? own_names(book) : NULL;
+  for (int i = 0; names && i < names->count; i++) {
+    Name *name = &names->items[i];
+    Formula *next = rebind(book, NULL, name->formula);
+    if (next) {
+      workbook_drop_formula(name->formula);
+      name->formula = next;
+    }
+  }
+  for (int i = 0; i < book->sheet_count; i++) {
+    Cells cells = workbook_hold_cells(&book->sheets[i]->cells);
+    Cursor cursor = workbook_cursor(&cells, NULL);
+    for (Cell *cell; !book->failed && (cell = workbook_next(&cursor));) {
+      Formula *next = rebind(book, book->sheets[i], cell->formula);
+      if (!next) {
+        continue;
+      }
+      Sheet *sheet = workbook_edit(book, i);
+      if (!sheet) {
+        workbook_drop_formula(next);
+        break;
+      }
+      Cell *made = workbook_moved_cell(book, cell, next);
+      if (made) {
+        workbook_store(book, &sheet->cells, cursor.row, cursor.column, made);
+      }
+    }
+    workbook_drop_cells(book, &cells);
+  }
+}
+
 static bool put_cell(Workbook *book, int32_t at, Sheet *sheet, int32_t row,
-                     int32_t column, Cell *cell) {
+                     int32_t column, Cell *cell, bool typed_formula) {
   WorkbookArea area = {row, column, row, column};
   FilterRows *before = workbook_filter_rows(book, at, &area);
   if (!workbook_store(book, &sheet->cells, row, column, cell)) {
@@ -999,6 +1044,19 @@ static bool put_cell(Workbook *book, int32_t at, Sheet *sheet, int32_t row,
     return false;
   }
   workbook_touch(book, at, row, column);
+  if (cell && workbook_grow_tables(book, sheet, &area, &before)) {
+    /* The first entry below a table can itself use [@Column]. Only now
+     * does that row have a table context. */
+    if (typed_formula) {
+      Formula *f = workbook_table_formula(book, sheet, cell->value.as.text,
+                                          cell->value.length, row, column, false);
+      if (f) {
+        Cell *made = workbook_new_cell(book, NULL, f, NULL);
+        if (made) workbook_store(book, &sheet->cells, row, column, made);
+      }
+    }
+    workbook_rebind_tables(book);
+  }
   workbook_refresh_pivots(book, at, &area);
   workbook_refilter(book, at, &area, before);
   return !book->failed;
@@ -1024,13 +1082,14 @@ bool workbook_set_cell(Workbook *book, int32_t at, int32_t row, int32_t column,
     return false;
   }
   if (!length) {
-    return put_cell(book, at, sheet, row, column, NULL) && workbook_changed(book);
+    return put_cell(book, at, sheet, row, column, NULL, false) && workbook_changed(book);
   }
   const char *format = workbook_look(book, at, row, column)->format;
   bool as_text = formula_format_kind(format, strlen(format)) == FORMULA_FORMAT_TEXT;
   Formula *formula = NULL;
   if (text[0] == '=' && length > 1 && !as_text) {
-    formula = workbook_new_formula(book, text, length, row, column, part != NULL);
+    formula = workbook_table_formula(book, sheet, text, length, row, column, part != NULL);
+    if (!formula) formula = workbook_new_formula(book, text, length, row, column, part != NULL);
   } else if (!as_text) {
     char *whole = signed_formula(book, sheet->id, text, length);
     if (whole) {
@@ -1042,7 +1101,7 @@ bool workbook_set_cell(Workbook *book, int32_t at, int32_t row, int32_t column,
   if (formula) {
     ArrayPart single = {0, 0, 1, 1};
     Cell *cell = workbook_new_cell(book, NULL, formula, part ? &single : NULL);
-    return cell && put_cell(book, at, sheet, row, column, cell) &&
+    return cell && put_cell(book, at, sheet, row, column, cell, false) &&
            workbook_changed(book);
   }
   char typed[48] = "";
@@ -1056,7 +1115,7 @@ bool workbook_set_cell(Workbook *book, int32_t at, int32_t row, int32_t column,
     value = formula_read_typed(text, length, calendar(book), typed);
   }
   Cell *cell = workbook_new_cell(book, &value, NULL, NULL);
-  if (!cell || !put_cell(book, at, sheet, row, column, cell)) {
+  if (!cell || !put_cell(book, at, sheet, row, column, cell, !as_text && text[0] == '=')) {
     return false;
   }
   if (typed[0] && is_general(format)) {
@@ -1733,7 +1792,7 @@ bool workbook_merge(Workbook *book, int32_t at, const WorkbookArea *area) {
     cursor = workbook_cursor(&cells, area);
     while (workbook_next(&cursor)) {
       if (cursor.row != area->top || cursor.column != area->left) {
-        put_cell(book, at, sheet, cursor.row, cursor.column, NULL);
+        put_cell(book, at, sheet, cursor.row, cursor.column, NULL, false);
       }
     }
   }

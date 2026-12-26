@@ -568,6 +568,19 @@ FilterRows *workbook_filter_rows(Workbook *book, int at, const WorkbookArea *cha
   return head;
 }
 
+/* Newly covered rows were outside the old filter. Include their previous
+ * visibility in the comparison even when the edit missed every old range. */
+void workbook_filter_extension(Workbook *book, Sheet *sheet, int first, int last,
+                               FilterRows **before) {
+  FilterRows *rows = workbook_obtain(book, sizeof *rows + (size_t)(last - first + 1));
+  if (!rows) return;
+  rows->sheet = workbook_find_sheet(book, sheet->name, strlen(sheet->name));
+  rows->first = first;
+  rows->last = last;
+  rows->next = *before;
+  *before = rows;
+}
+
 static void update_rows(Workbook *book, FilterRows *before, FilterRows *after) {
   if (after && before->first == after->first && before->last == after->last) {
     size_t n = (size_t)(after->last - after->first + 1);
