@@ -165,6 +165,39 @@ def check_modes(folder, steps, tool):
     verify(filtered('type="dateNewerThan"', body.replace('45', '2026-01-15'), 1), 'B9\t70\nC9\t2\n')
     verify(filtered('type="count" iMeasureFld="0"', '<autoFilter><filterColumn colId="0"><top10 val="1"/></filterColumn></autoFilter>'),
            'B9\t50\nset H4\t60\nB9\t60\nset H3\t50\nB9\t120\n')
+    def ranking(kind, value, extra=''):
+        return filtered(f'type="{kind}" iMeasureFld="0"',
+                        f'<autoFilter><filterColumn colId="0"><top10 val="{value}" {extra} '
+                        'filterVal="999"/></filterColumn></autoFilter>')
+
+    # After the edit North contributes 50/80. Include the item crossing the
+    # target, recompute after edits, and keep every tie at the cutoff.
+    verify(ranking('percent', 62.5, 'percent="1"'),
+           'B9\t50\nset H4\t40\nB9\t90\nsave gnumeric\nset H4\t100\nB9\t100\n')
+    verify(ranking('percent', 40, 'top="0"'), 'B9\t80\nset H4\t20\nB9\t70\n')
+    verify(ranking('sum', 50.5), 'B9\t80\nset H3\t41\nB9\t51\n')
+    verify(ranking('sum', 30, 'top="0"'), 'B9\t30\nset H4\t50\nB9\t100\n')
+    verify(ranking('percent', 101), 'B9\t60\n', True)
+    # Region by sum and Month by count must both qualify independently.
+    second = ('<filter fld="1" type="count" iMeasureFld="1"><autoFilter>'
+              '<filterColumn colId="0"><top10 val="1"/></filterColumn></autoFilter></filter>')
+    verify(ranking('count', 1) + [('p', '</filters>', second + '</filters>')],
+           'B9\t40\nC9\t1\nset H4\t60\nB9\t60\nundo\nB9\t40\n')
+    verify(filtered('type="valueGreaterThan" iMeasureFld="0"', body) +
+           [('p', '</filters>', second + '</filters>')], 'B9\t40\nset H4\t60\nB9\t100\n')
+
+    # steps.c fixes the clock at noon on Friday 15 May 2026.
+    spring = [(part, old, new) for part in ('cache', 's') for old, new in
+              [('2026-01-01', '2026-04-01'), ('2026-02-01', '2026-05-15')]]
+    spring.append(('cache', '2026-02-28', '2026-05-31'))
+    for period, expected in [('M5', 70), ('Q2', 80), ('today', 70), ('thisWeek', 70),
+                             ('lastMonth', 10), ('thisYear', 80), ('yearToDate', 80)]:
+        dynamic = (f'<autoFilter><filterColumn colId="0"><dynamicFilter type="{period}" '
+                   'val="1" maxVal="2"/></filterColumn></autoFilter>')
+        verify(spring + filtered(f'type="{period}"', dynamic, 1), f'B9\t{expected}\n')
+    verify(spring + filtered('type="thisWeek"', field=1),
+           'set G3\t2026-05-10\nB9\t70\nset G3\t2026-05-17\nB9\t30\n')
+    verify(spring + filtered('type="yearToDate"', field=1), 'set G3\t2026-05-16\nB9\t40\n')
     verify([('p', '<pivotField axis="axisRow">', '<pivotField axis="axisRow" autoShow="1" topAutoShow="0" itemPageCount="1" rankBy="0">')], 'B9\t30\n')
     verify(filtered('type="unknown"'), 'B9\t60\n', True)
     verify([('cache', 'groupBy="months"', 'groupBy="quarters"'),

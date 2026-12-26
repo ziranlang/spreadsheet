@@ -312,16 +312,90 @@ static bool rank_items(Workbook *book, const Pivot *p, const PivotFilter *f,
   }
   if (n) {
     qsort(sorted, n, sizeof *sorted, compare_totals);
-    int rank = f->rank < n ? f->rank : n;
+    int rank = f->rank < n ? (int)f->rank : n;
+    /* Microsoft, DAX Scenarios in Power Pivot, Top 10 Filter: percent
+     * ranks by cumulative contribution to the total of the item values. */
+    if (f->ranking != RANK_ITEMS) {
+      double target = f->rank;
+      if (f->ranking == RANK_PERCENT) {
+        double sum = 0;
+        for (int i = 0; i < n; i++) {
+          sum += sorted[i];
+        }
+        target = sum * (f->rank / 100);
+      }
+      double sum = 0;
+      rank = 0;
+      do {
+        sum += sorted[f->bottom ? rank : n - 1 - rank];
+        rank++;
+      } while (rank < n && sum < target);
+      if (!isfinite(target) || !isfinite(sum)) {
+        free(sorted);
+        return false;
+      }
+    }
     *limit = sorted[f->bottom ? rank - 1 : n - rank];
   }
   free(sorted);
   return true;
 }
 
+typedef struct {
+  Total *items;
+  double limit;
+} FilterState;
+
+/* ECMA-376 ST_PivotFilterType. Compare calendar periods, ignoring time
+ * of day. The host clock always uses the 1900 date system. */
+static bool date_matches(const PivotFilter *f, double serial, bool epoch, double today,
+                         bool *match) {
+  if (!f->period) {
+    *match = numeric_filter(f, serial);
+    return true;
+  }
+  FormulaDate d, now;
+  if (!formula_date(serial, epoch, &d)) {
+    return false;
+  }
+  if (f->period == IN_MONTH || f->period == IN_QUARTER) {
+    *match = (f->period == IN_MONTH ? d.month : (d.month - 1) / 3 + 1) == f->offset;
+    return true;
+  }
+  if (!formula_date(today, false, &now)) {
+    return false;
+  }
+  double days = floor(serial) + (epoch ? FORMULA_DAYS_TO_1904 : 0) - floor(today);
+  int years = d.year - now.year;
+  switch (f->period) {
+  case REL_DAY:
+    *match = days == f->offset;
+    break;
+  case REL_WEEK:
+    /* Sunday starts the week. formula_weekday counts from Monday. */
+    *match = floor((days + (formula_weekday(&now) + 1) % 7) / 7) == f->offset;
+    break;
+  case REL_MONTH:
+    *match = years * 12 + d.month - now.month == f->offset;
+    break;
+  case REL_QUARTER:
+    *match = years * 4 + (d.month - 1) / 3 - (now.month - 1) / 3 == f->offset;
+    break;
+  case REL_YEAR:
+    *match = years == f->offset;
+    break;
+  case YEAR_TO_DATE:
+    *match = !years && days <= 0;
+    break;
+  default:
+    return false;
+  }
+  return true;
+}
+
 static bool collect(Workbook *book, const Pivot *p, int source, Total *totals,
-                    Value *values, int *items, int *rows, int *columns, Total *by_item,
-                    bool summarizing, double limit) {
+                    Value *values, int *items, int *rows, int *columns,
+                    FilterState *states, bool summarizing, double today) {
   const WorkbookArea *area = &p->source;
   for (int f = 0; f <= area->right - area->left; f++) {
     const char *name = AT(p->fields, Field, f).name;
@@ -359,17 +433,20 @@ static bool collect(Workbook *book, const Pivot *p, int source, Total *totals,
     }
     /* ECMA-376 §18.10: value filters compare a measure aggregated for
      * the entire item after page and label restrictions, before output. */
-    const PivotFilter *value_filter = NULL;
     for (int i = 0; !excluded && i < p->filters.count; i++) {
       const PivotFilter *f = &AT(p->filters, PivotFilter, i);
       if (f->measure >= 0) {
-        value_filter = f;
+        continue;
       } else if (f->date) {
         double serial;
         if (!serial_value(values[f->field], book->from_1904, &serial)) {
           return false;
         }
-        excluded = !numeric_filter(f, serial);
+        bool match;
+        if (!date_matches(f, serial, book->from_1904, today, &match)) {
+          return false;
+        }
+        excluded = !match;
       } else {
         const Field *field = &AT(p->fields, Field, f->field);
         const Item *item = &AT(field->items, Item, items[f->field]);
@@ -380,9 +457,14 @@ static bool collect(Workbook *book, const Pivot *p, int source, Total *totals,
         excluded = !caption_filter(f, item->caption ? item->caption : v->as.text);
       }
     }
-    if (!excluded && value_filter) {
+    for (int i = 0; !excluded && i < p->filters.count; i++) {
+      const PivotFilter *value_filter = &AT(p->filters, PivotFilter, i);
+      if (value_filter->measure < 0) {
+        continue;
+      }
+      double limit = states[i].limit;
       const Measure *m = &AT(p->measures, Measure, value_filter->measure);
-      Total *t = by_item + items[value_filter->field];
+      Total *t = states[i].items + items[value_filter->field];
       if (summarizing) {
         accumulate(t, m->subtotal, &values[m->field]);
         continue;
@@ -395,7 +477,7 @@ static bool collect(Workbook *book, const Pivot *p, int source, Total *totals,
                                                             : v.as.number < limit)
                                     : !numeric_filter(value_filter, v.as.number);
     }
-    if (excluded) {
+    if (excluded || summarizing) {
       continue;
     }
     int nr = positions(p, &p->rows, items, rows);
@@ -439,26 +521,43 @@ static bool refresh(Workbook *book, const Pivot *p, int at, int source) {
   Value *values = workbook_obtain(book, p->fields.count * sizeof *values);
   int *indices =
       workbook_obtain(book, (p->fields.count + height + width) * sizeof *indices);
-  Total *by_item = NULL;
-  const PivotFilter *ranking = NULL;
-  double limit = 0;
-  for (int i = 0; i < p->filters.count; i++) {
+  FilterState *states = workbook_obtain(book, p->filters.count * sizeof *states);
+  bool good = !book->failed, summarize = false;
+  double today = NAN;
+  size_t remaining = WORKBOOK_RESULTS / sizeof(Total);
+  for (int i = 0; good && i < p->filters.count; i++) {
     const PivotFilter *f = &AT(p->filters, PivotFilter, i);
     if (f->measure >= 0) {
-      int count = AT(p->fields, Field, f->field).items.count;
-      ranking = f->rank ? f : NULL;
-      by_item = workbook_obtain(book, count * sizeof *by_item);
+      size_t count = AT(p->fields, Field, f->field).items.count;
+      if (count > remaining) {
+        good = false;
+        break;
+      }
+      remaining -= count;
+      states[i].items = workbook_obtain(book, count * sizeof(Total));
+      good = !book->failed;
+      summarize = true;
+    } else if (f->period >= REL_DAY && f->period <= YEAR_TO_DATE && isnan(today)) {
+      if (book->host.now) {
+        today = book->host.now(book->host.state);
+      }
+      good = isfinite(today);
     }
   }
-  bool good = !book->failed;
-  for (int pass = by_item ? 0 : 1; good && pass <= 1; pass++) {
+  for (int pass = summarize ? 0 : 1; good && pass <= 1; pass++) {
     good = collect(book, p, source, totals, values, indices, indices + p->fields.count,
-                   indices + p->fields.count + height, by_item, pass == 0, limit);
-    if (good && ranking && pass == 0) {
-      good = rank_items(book, p, ranking, by_item, &limit);
+                   indices + p->fields.count + height, states, pass == 0, today);
+    for (int i = 0; good && !pass && i < p->filters.count; i++) {
+      const PivotFilter *f = &AT(p->filters, PivotFilter, i);
+      if (f->rank) {
+        good = rank_items(book, p, f, states[i].items, &states[i].limit);
+      }
     }
   }
-  free(by_item);
+  for (int i = 0; states && i < p->filters.count; i++) {
+    free(states[i].items);
+  }
+  free(states);
   free(values);
   free(indices);
   /* Validate the whole source before touching any output. Use the ordinary

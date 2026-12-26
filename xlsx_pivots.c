@@ -374,17 +374,63 @@ static bool read_filter(Package *p, Pivot *table) {
   }
   f->field = field;
   f->measure = -1;
-  if (!strcmp(type, "count")) {
+  if (!strcmp(type, "count") || !strcmp(type, "percent") || !strcmp(type, "sum")) {
+    f->ranking = !strcmp(type, "sum")       ? RANK_SUM
+                 : !strcmp(type, "percent") ? RANK_PERCENT
+                                            : RANK_ITEMS;
     f->measure = index_of(xml, "iMeasureFld", -1);
     if (f->measure < 0 || !xml_child(xml, 3) || !xml_is(xml, MAIN, "autoFilter") ||
         !xml_child(xml, 4) || !xml_is(xml, MAIN, "filterColumn") ||
-        !xml_child(xml, 5) || !xml_is(xml, MAIN, "top10") ||
-        xml_true(xml_get(xml, XML_NONE, "percent"), false)) {
+        !xml_child(xml, 5) || !xml_is(xml, MAIN, "top10")) {
       return false;
     }
-    f->rank = index_of(xml, "val", -1);
+    if (xml_true(xml_get(xml, XML_NONE, "percent"), false) &&
+        f->ranking != RANK_PERCENT) {
+      return false;
+    }
+    f->rank = xml_number(xml_get(xml, XML_NONE, "val"), NAN);
     f->bottom = !xml_true(xml_get(xml, XML_NONE, "top"), true);
-    return f->rank > 0;
+    return isfinite(f->rank) && f->rank > 0 &&
+           (f->ranking != RANK_PERCENT || f->rank <= 100) &&
+           (f->ranking != RANK_ITEMS || floor(f->rank) == f->rank);
+  }
+  /* ST_PivotFilterType defines the period. dynamicFilter val/maxVal are
+   * cached bounds and may describe a different day when reopened. */
+  static const char *const periods[][3] = {
+      {"yesterday", "today", "tomorrow"},
+      {"lastWeek", "thisWeek", "nextWeek"},
+      {"lastMonth", "thisMonth", "nextMonth"},
+      {"lastQuarter", "thisQuarter", "nextQuarter"},
+      {"lastYear", "thisYear", "nextYear"}};
+  for (int period = REL_DAY; period <= REL_YEAR; period++) {
+    for (int i = 0; i < 3; i++) {
+      if (!strcmp(type, periods[period - REL_DAY][i])) {
+        f->date = true;
+        f->period = period;
+        f->offset = i - 1;
+        return true;
+      }
+    }
+  }
+  if (!strcmp(type, "yearToDate")) {
+    f->date = true;
+    f->period = YEAR_TO_DATE;
+    return true;
+  }
+  if (*type == 'M' || *type == 'Q') {
+    f->date = true;
+    f->period = *type == 'M' ? IN_MONTH : IN_QUARTER;
+    if (type[1] < '1' || type[1] > '9') {
+      return false;
+    }
+    f->offset = type[1] - '0';
+    if (type[2]) {
+      if (type[1] != '1' || type[2] < '0' || type[2] > '2' || type[3]) {
+        return false;
+      }
+      f->offset = 10 + type[2] - '0';
+    }
+    return f->period == IN_MONTH || f->offset <= 4;
   }
   if (!strncmp(type, "caption", 7)) {
     type += 7;
@@ -536,14 +582,12 @@ static bool read_table(Package *p, Pivot *table) {
                       table->area.right - table->area.left + 1))) {
     table->partial = true;
   }
-  bool value_filter = false;
   for (int i = 0; i < table->filters.count; i++) {
     PivotFilter *filter = &AT(table->filters, PivotFilter, i);
     Field *field = &AT(table->fields, Field, filter->field);
     table->partial |= !field->dimension && !field->page;
     if (filter->measure >= 0) {
-      table->partial |= value_filter || filter->measure >= table->measures.count;
-      value_filter = true;
+      table->partial |= filter->measure >= table->measures.count;
     }
   }
   table->partial |=

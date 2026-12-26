@@ -98,7 +98,23 @@ typedef struct {
   const char *first, *second;
   double low, high;
   bool date, bottom;
-  int rank;
+  double rank;
+
+  enum { RANK_ITEMS, RANK_PERCENT, RANK_SUM } ranking;
+
+  enum {
+    FIXED_DATE,
+    REL_DAY,
+    REL_WEEK,
+    REL_MONTH,
+    REL_QUARTER,
+    REL_YEAR,
+    YEAR_TO_DATE,
+    IN_MONTH,
+    IN_QUARTER
+  } period;
+
+  int offset;
 } PivotFilter;
 
 typedef struct Pivot {
