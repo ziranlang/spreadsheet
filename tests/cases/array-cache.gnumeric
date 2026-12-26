@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gnm:Workbook xmlns:gnm="http://www.gnumeric.org/v10.dtd"><gnm:Sheets><gnm:Sheet>
+<gnm:Name>Cached</gnm:Name><gnm:Cells>
+<gnm:Cell Row="0" Col="0" Rows="2" Cols="2" Result="40:42" ResultInputs="0000000000000000">=DDE("a","b","c")</gnm:Cell>
+<gnm:ArrayResult Row="0" Col="1" Result="60:two &amp; three"/>
+<gnm:ArrayResult Row="1" Col="0" Result="20:TRUE"/>
+<gnm:ArrayResult Row="1" Col="1" Result="50:#N/A"/>
+</gnm:Cells></gnm:Sheet></gnm:Sheets></gnm:Workbook>

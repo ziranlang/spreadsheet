@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserve cached array results when saving Gnumeric files.
 - Preserve backward references in rules from older, smaller Gnumeric sheets.
 - Keep charts on duplicated sheets linked to the copied cells.
 - Recalculate financial formulas when editing and reopening workbooks.

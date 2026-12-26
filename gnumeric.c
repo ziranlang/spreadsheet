@@ -450,6 +450,22 @@ static bool keep_result(Input *in, Sheet *sheet, int32_t row, int32_t column,
   return !cell || workbook_save_result(in->book, cell, result, inputs);
 }
 
+/* Array members are already allocated by their origin. A cached result
+ * must never replace a cell or create a second formula. */
+static bool read_array_result(Input *in, Sheet *sheet) {
+  int64_t row = number_of(in, "Row", -1), column = number_of(in, "Col", -1);
+  if (row < 0 || row >= WORKBOOK_ROWS || column < 0 || column >= WORKBOOK_COLUMNS) {
+    return false;
+  }
+  Cell *cell = workbook_find(&sheet->cells, (int32_t)row, (int32_t)column);
+  if (!cell || !cell->part || (!cell->part->row && !cell->part->column)) {
+    return false;
+  }
+  Value result = read_result(in);
+  return workbook_set_value(in->book, cell, &result) &&
+         workbook_save_result(in->book, cell, &result, 0);
+}
+
 static bool read_cell(Input *in, Sheet *sheet) {
   int32_t row = (int32_t)number_of(in, "Row", -1);
   int32_t column = (int32_t)number_of(in, "Col", -1);
@@ -486,7 +502,13 @@ static bool read_cell(Input *in, Sheet *sheet) {
     if (array) {
       WorkbookArea area = {row, column, (int32_t)(row + (rows - 1) % WORKBOOK_ROWS),
                            (int32_t)(column + (columns - 1) % WORKBOOK_COLUMNS)};
-      return loader_array(in->loader, sheet, &area, formula);
+      if (!loader_array(in->loader, sheet, &area, formula)) {
+        return false;
+      }
+      Cell *origin = workbook_find(&sheet->cells, row, column);
+      return result.kind == FORMULA_EMPTY ||
+             (origin && workbook_set_value(in->book, origin, &result) &&
+              keep_result(in, sheet, row, column, &result, inputs));
     }
     if (id >= 0) {
       shared_add(in->loader, &in->shared, id, formula);
@@ -724,7 +746,8 @@ static bool read_sheet(Input *in) {
       int cells = in->xml->depth;
       other = &in->after;
       while (good && !book->failed && xml_child(in->xml, cells)) {
-        good = !named(in, "Cell") || read_cell(in, sheet);
+        good = named(in, "ArrayResult") ? read_array_result(in, sheet)
+                                        : !named(in, "Cell") || read_cell(in, sheet);
       }
     } else if (named(in, "MergedRegions")) {
       int merges = in->xml->depth;
@@ -1513,13 +1536,12 @@ static void put_cell(Workbook *book, XmlText *out, const Cell *cell, int32_t at,
   if (cell->part && (cell->part->row || cell->part->column)) {
     return;
   }
+  const Saved *saved = NULL;
   xml_put(out, "<gnm:Cell");
   xml_put_integer(out, "Row", row);
   xml_put_integer(out, "Col", column);
   if (cell->formula) {
-    const Saved *saved = cell->saved && !cell->part
-                             ? workbook_shown_result(book, at, row, column)
-                             : NULL;
+    saved = cell->saved ? workbook_shown_result(book, at, row, column) : NULL;
     if (saved) {
       put_result(out, saved);
     }
@@ -1573,6 +1595,24 @@ static void put_cell(Workbook *book, XmlText *out, const Cell *cell, int32_t at,
     xml_put_text(out, cell->value.as.text, cell->value.length);
   }
   xml_put(out, "</gnm:Cell>\n");
+  if (saved && cell->part) {
+    /* Validate dependencies once for the whole array, at the origin. */
+    WorkbookArea area = {row, column, row + cell->part->rows - 1,
+                         column + cell->part->columns - 1};
+    Cursor members = workbook_cursor(&book->sheets[at]->cells, &area);
+    for (const Cell *item; (item = workbook_next(&members)) && !out->failed;) {
+      if (item == cell || !item->part || !item->saved ||
+          members.row - item->part->row != row ||
+          members.column - item->part->column != column) {
+        continue;
+      }
+      xml_put(out, "<gnm:ArrayResult");
+      xml_put_integer(out, "Row", members.row);
+      xml_put_integer(out, "Col", members.column);
+      put_result(out, item->saved);
+      xml_put(out, "/>\n");
+    }
+  }
 }
 
 static void put_names(Workbook *book, XmlText *out, int32_t home) {
