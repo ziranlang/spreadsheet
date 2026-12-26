@@ -17,7 +17,12 @@ typedef struct {
 } Loader;
 
 /* Names of .gnumeric files, also used for WorkbookLook.rules and object elements. */
-enum { GNUMERIC = 1 };
+enum { GNUMERIC = 1, PIVOT_XML = 100 };
+
+#define PIVOT_NAMESPACE "https://ziran-lang.org/spreadsheet/pivots/1"
+
+void put_pivots(XmlText *out, const Sheet *sheet);
+void read_pivots(Loader *loader, Sheet *sheet, XmlReader *xml);
 
 extern const XmlSpace gnumeric_spaces[];
 

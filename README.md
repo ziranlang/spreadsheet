@@ -40,6 +40,13 @@ drawings go back into a `.gnumeric` or `.ods` file as they came. A formula that 
 read keeps its text. A function that is known but not ready keeps the result from the file
 until a cell that it reads changes, and gives `#UNSUPPORTED!` from then on.
 
+When importing Excel pivot tables, Workbook saves the table and cache definitions,
+linked cache records and current result range in a sheet extension in `.gnumeric` and
+`.ods` files. Workbook can reopen those files and recalculate `GETPIVOTDATA` from the
+displayed results. Other editors may discard this extension. Source edits do not
+refresh a pivot. Incomplete or external pivot data still raises `pivotTable` in
+`importOmissions()`. CSV contains only cells.
+
 From `.xlsx` files this module leaves out color scales, data bars, icon sets, the criteria
 of filters, the newest chart kinds, grouped shapes and linked pictures. OpenDocument has
 no place for some looks of `.gnumeric` files, such as a distributed alignment.

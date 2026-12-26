@@ -179,6 +179,7 @@ typedef struct {
   Merges *merges;
   Objects *objects;
   const struct Pivot *pivots;
+  bool incomplete_pivots;
 } Sheet;
 
 typedef struct {

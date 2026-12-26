@@ -1206,6 +1206,7 @@ static void write_sheet(OdsOutput *out, XmlText *to, XmlText *layouts, XmlText *
   write_rows(of);
   put_names(out, &of->body, sheet->id);
   xml_put_bytes(to, of->body.text, of->body.length);
+  put_pivots(to, sheet);
   xml_put(to, "</table:table>\n");
   end_text(to, &of->body);
   end_text(to, &attributes);

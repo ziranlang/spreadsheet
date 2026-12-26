@@ -1805,6 +1805,8 @@ static bool read_table(Input *in) {
           read_shape(&of, &anchor);
         }
       }
+    } else if (named(in, PIVOT_XML, "pivots")) {
+      read_pivots(in->loader, sheet, in->xml);
     } else if (in_table(in, "named-expressions")) {
       read_names(in, of.index);
     } else if (named(in, CALCEXT, "conditional-formats")) {

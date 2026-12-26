@@ -40,6 +40,9 @@ typedef struct Pivot {
   WorkbookArea area;
   List fields, measures;
   Axis rows, columns;
+  const char *definition, *cache, *records, *records_id;
+  int64_t record_count;
+  bool partial;
 } Pivot;
 
 static void *storage(Workbook *book, size_t bytes) {
@@ -81,13 +84,30 @@ static const char *label(Package *p, const char *name) {
   return s ? workbook_text(p->book, s, strlen(s)) : NULL;
 }
 
-static bool read_cache(Package *p, Pivot *table, const char *part) {
+static bool read_cache(Package *p, Pivot *table) {
   XmlReader *xml = p->xml;
-  if (!part || !package_open(p, part, xlsx_spaces) ||
-      !xml_is(xml, MAIN, "pivotCacheDefinition")) {
+  if (!xml_is(xml, MAIN, "pivotCacheDefinition")) {
     return false;
   }
+  const char *id = xml_get(xml, OFFICE_RELATIONS, "id");
+  table->records_id = id ? workbook_text(p->book, id, strlen(id)) : NULL;
+  table->record_count = xml_integer(xml_get(xml, XML_NONE, "recordCount"), -1);
+  if (!id && xml_true(xml_get(xml, XML_NONE, "saveData"), true) &&
+      table->record_count != 0) {
+    table->partial = true;
+  }
+  bool local = false;
   while (xml_child(xml, 1)) {
+    if (xml_is(xml, MAIN, "cacheSource")) {
+      const char *type = xml_get(xml, XML_NONE, "type");
+      if (type && !strcmp(type, "worksheet") && xml_child(xml, 2) &&
+          xml_is(xml, MAIN, "worksheetSource")) {
+        WorkbookArea source;
+        local = !xml_get(xml, OFFICE_RELATIONS, "id") &&
+                xml_get(xml, XML_NONE, "sheet") &&
+                read_area(xml_get(xml, XML_NONE, "ref"), &source);
+      }
+    }
     if (!xml_is(xml, MAIN, "cacheFields")) {
       continue;
     }
@@ -128,6 +148,7 @@ static bool read_cache(Package *p, Pivot *table, const char *part) {
       }
     }
   }
+  table->partial |= !local;
   return !xml->problem && table->fields.count;
 }
 
@@ -220,10 +241,9 @@ static bool read_axis(Package *p, Axis *axis, bool fields) {
   return true;
 }
 
-static bool read_table(Package *p, Pivot *table, const char *part) {
+static bool read_table(Package *p, Pivot *table) {
   XmlReader *xml = p->xml;
-  if (!package_open(p, part, xlsx_spaces) ||
-      !xml_is(xml, MAIN, "pivotTableDefinition")) {
+  if (!xml_is(xml, MAIN, "pivotTableDefinition")) {
     return false;
   }
   bool located = false;
@@ -261,26 +281,177 @@ static bool read_table(Package *p, Pivot *table, const char *part) {
       }
     }
   }
+  if (located && (table->rows.offset > table->area.bottom - table->area.top ||
+                  table->columns.offset > table->area.right - table->area.left)) {
+    table->partial = true;
+  }
   return located && !xml->problem && table->measures.count && table->rows.offset >= 0 &&
          table->columns.offset >= 0;
+}
+
+static bool read_records(XmlReader *xml, Pivot *table) {
+  if (!xml_is(xml, MAIN, "pivotCacheRecords")) {
+    return false;
+  }
+  int64_t expected = xml_integer(xml_get(xml, XML_NONE, "count"), -1);
+  int64_t rows = 0;
+  while (xml_child(xml, 1)) {
+    if (xml_is(xml, MAIN, "r")) {
+      rows++;
+    }
+  }
+  table->partial |= (expected >= 0 && expected != rows) ||
+                    (table->record_count >= 0 && table->record_count != rows);
+  return !xml->problem;
+}
+
+/* Keep the original XML, including attributes and extensions not needed by
+ * GETPIVOTDATA. Both readers use the same parser for the saved parts. */
+static bool read_part(Package *p, Pivot *table, const char **part) {
+  XmlReader *xml = p->xml;
+  bool good = part == &table->cache        ? read_cache(p, table)
+              : part == &table->definition ? read_table(p, table)
+                                           : read_records(xml, table);
+  if (!good || xml_next(xml) != XML_END || !loader_room(p->loader, xml->length)) {
+    return false;
+  }
+  *part = workbook_text(p->book, (const char *)xml->bytes, xml->length);
+  return *part != NULL;
+}
+
+static bool import_pivot(Package *p, Pivot *table, const char *path) {
+  Relations links = {0};
+  xlsx_relations(p, path, &links);
+  const char *cache = xlsx_target(&links, "pivotCacheDefinition");
+  table->partial = links.count != 1;
+  free(links.items);
+  if (!cache || !package_open(p, cache, xlsx_spaces) ||
+      !read_part(p, table, &table->cache) || !package_open(p, path, xlsx_spaces) ||
+      !read_part(p, table, &table->definition)) {
+    return false;
+  }
+  Relations records = {0};
+  xlsx_relations(p, cache, &records);
+  if (records.count || table->records_id) {
+    const Relation *link = xlsx_relation(&records, table->records_id);
+    if (!link || link->external || strcmp(link->type, "pivotCacheRecords") ||
+        !package_open(p, link->target, xlsx_spaces) ||
+        !read_part(p, table, &table->records) || records.count != 1) {
+      table->partial = true;
+    }
+  }
+  free(records.items);
+  return true;
 }
 
 void xlsx_read_pivots(Package *p, Sheet *sheet, const Relations *relations) {
   for (int i = 0; i < relations->count && !p->book->failed; i++) {
     const Relation *r = &relations->items[i];
-    if (r->external || strcmp(r->type, "pivotTable")) {
+    if (strcmp(r->type, "pivotTable")) {
       continue;
     }
-    Relations links = {0};
-    xlsx_relations(p, r->target, &links);
-    const char *cache = xlsx_target(&links, "pivotCacheDefinition");
-    free(links.items);
     Pivot *table = storage(p->book, sizeof *table);
-    if (table && read_cache(p, table, cache) && read_table(p, table, r->target)) {
+    if (!r->external && table && import_pivot(p, table, r->target)) {
       table->next = sheet->pivots;
       sheet->pivots = table;
+      if (!table->partial) {
+        continue;
+      }
+    }
+    sheet->incomplete_pivots = true;
+    p->book->xlsx_omissions |= OMIT_PIVOT;
+  }
+}
+
+/* The Workbook extension belongs to the sheet, just like the immutable layout.
+ * The current position is separate because edits can move the entire table.
+ * Escape parts as text so neither embedded namespaces nor markup can leak out. */
+void put_pivots(XmlText *out, const Sheet *sheet) {
+  if (!sheet->pivots && !sheet->incomplete_pivots) {
+    return;
+  }
+  xml_put(out, "<zp:pivots xmlns:zp=\"" PIVOT_NAMESPACE "\"");
+  xml_put(out, sheet->incomplete_pivots ? " partial=\"1\">\n" : ">\n");
+  for (const Pivot *t = sheet->pivots; t; t = t->next) {
+    xml_put(out, "<zp:pivot ref=\"");
+    put_area(out, &t->area);
+    xml_put(out, "\"><zp:cache>");
+    xml_put_text(out, t->cache, strlen(t->cache));
+    xml_put(out, "</zp:cache><zp:definition>");
+    xml_put_text(out, t->definition, strlen(t->definition));
+    xml_put(out, "</zp:definition>");
+    if (t->records) {
+      xml_put(out, "<zp:records>");
+      xml_put_text(out, t->records, strlen(t->records));
+      xml_put(out, "</zp:records>");
+    }
+    xml_put(out, "</zp:pivot>\n");
+  }
+  xml_put(out, "</zp:pivots>\n");
+}
+
+static bool saved_pivot(Package *p, Pivot *t, XmlReader *outer) {
+  WorkbookArea area;
+  int depth = outer->depth;
+  if (!read_area(xml_get(outer, XML_NONE, "ref"), &area)) {
+    return false;
+  }
+  while (xml_child(outer, depth)) {
+    const char **part = xml_is(outer, PIVOT_XML, "cache")        ? &t->cache
+                        : xml_is(outer, PIVOT_XML, "definition") ? &t->definition
+                        : xml_is(outer, PIVOT_XML, "records")    ? &t->records
+                                                                 : NULL;
+    size_t length;
+    const char *text = xml_content(outer, &length);
+    if (!part || *part || !text) {
+      return false;
+    }
+    xml_start(p->xml, text, length, xlsx_spaces);
+    bool valid = xml_next(p->xml) == XML_OPEN && read_part(p, t, part);
+    xml_finish(p->xml);
+    if (!valid) {
+      return false;
     }
   }
+  if (!t->cache || !t->definition ||
+      area.bottom - area.top != t->area.bottom - t->area.top ||
+      area.right - area.left != t->area.right - t->area.left) {
+    return false;
+  }
+  t->area = area;
+  t->partial |= (t->records_id != NULL) != (t->records != NULL);
+  return true;
+}
+
+void read_pivots(Loader *loader, Sheet *sheet, XmlReader *xml) {
+  Workbook *book = loader->book;
+  if (sheet->pivots) {
+    sheet->incomplete_pivots = true;
+    book->xlsx_omissions |= OMIT_PIVOT;
+    return;
+  }
+  sheet->incomplete_pivots |= xml_true(xml_get(xml, XML_NONE, "partial"), false);
+  Package parts = {0};
+  parts.loader = loader;
+  parts.book = book;
+  parts.xml = workbook_obtain(book, sizeof *parts.xml);
+  int depth = xml->depth;
+  /* Preserve newest-first lookup order even for a range spanning tables. */
+  const Pivot **tail = &sheet->pivots;
+  while (parts.xml && !book->failed && xml_child(xml, depth)) {
+    Pivot *t = storage(book, sizeof *t);
+    if (!t || !xml_is(xml, PIVOT_XML, "pivot") || !saved_pivot(&parts, t, xml)) {
+      sheet->incomplete_pivots = true;
+      continue;
+    }
+    sheet->incomplete_pivots |= t->partial;
+    *tail = t;
+    tail = &t->next;
+  }
+  if (sheet->incomplete_pivots) {
+    book->xlsx_omissions |= OMIT_PIVOT;
+  }
+  free(parts.xml);
 }
 
 static bool matches(const char *name, const Value *v) {
