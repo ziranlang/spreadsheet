@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 import run
-from pivot_layouts import cell, check_report
+from pivot_layouts import cell, check_modes, check_report
 from omissions import OFFICE, SHEET, relations
 
 
@@ -159,7 +159,7 @@ def check_damaged(tool, steps, saved):
     # Unknown cache values and subtotal overrides must not be used for a
     # refresh. A separate, complete pivot on the same sheet stays live.
     for before, after in [(b'&lt;s v="South"', b'&lt;n v="bad"'),
-                          (b'&lt;i t="grand"', b'&lt;i t="avg"'),
+                          (b'&lt;i t="grand"', b'&lt;i t="invalid"'),
                           (b'subtotal="sum"', b'subtotal="sum" showDataAs="percent"')]:
         changed = xml.replace(before, after, 1)
         assert changed != xml
@@ -361,6 +361,7 @@ Copy!P1	100
 
         check_damaged(tool, steps, path.with_suffix('.gnumeric'))
         check_report(pathlib.Path(directory), steps)
+        check_modes(pathlib.Path(directory), steps, tool)
         check_sources(tool, steps, pathlib.Path(directory))
         for problem in ('missing', 'short', 'external'):
             path = pathlib.Path(directory) / f'{problem}.xlsx'

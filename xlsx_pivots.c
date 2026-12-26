@@ -72,6 +72,59 @@ static bool read_values(Package *p, Pivot *table, List *values) {
   return !xml->problem;
 }
 
+static bool add_index(Workbook *book, List *list, int value);
+
+/* ECMA-376 §18.10 fieldGroup, rangePr and discretePr. Keep the base
+ * dictionary separate: discrete indices refer to ungrouped shared items. */
+static bool read_group(Package *p, Pivot *table, Field *field) {
+  XmlReader *xml = p->xml;
+  field->base = index_of(xml, "base", field->base);
+  while (xml_child(xml, 4)) {
+    if (xml_is(xml, MAIN, "rangePr")) {
+      static const char *const names[] = {"range", "seconds", "minutes",  "hours",
+                                          "days",  "months",  "quarters", "years"};
+      const char *by = xml_get(xml, XML_NONE, "groupBy");
+      table->partial |= field->group != UNGROUPED;
+      for (int i = RANGE; i <= YEARS; i++) {
+        if (!strcmp(by ? by : "range", names[i - RANGE])) {
+          field->group = i;
+        }
+      }
+      const char *step = xml_get(xml, XML_NONE, "groupInterval");
+      field->interval = step ? xml_number(step, NAN) : 1;
+      if (field->group == RANGE) {
+        field->start = xml_number(xml_get(xml, XML_NONE, "startNum"), NAN);
+        field->end = xml_number(xml_get(xml, XML_NONE, "endNum"), NAN);
+      } else {
+        const char *start = xml_get(xml, XML_NONE, "startDate");
+        const char *end = xml_get(xml, XML_NONE, "endDate");
+        table->partial |= !start || !end ||
+                          !pivot_date(start, p->book->from_1904, &field->start) ||
+                          !pivot_date(end, p->book->from_1904, &field->end) ||
+                          (field->group != DAYS && field->interval != 1) ||
+                          floor(field->interval) != field->interval;
+      }
+      table->partial |= !isfinite(field->start) || !isfinite(field->end) ||
+                        field->start > field->end || !(field->interval > 0) ||
+                        !isfinite(field->interval);
+    } else if (xml_is(xml, MAIN, "discretePr")) {
+      table->partial |= field->group != UNGROUPED;
+      field->group = DISCRETE;
+      while (xml_child(xml, 5)) {
+        if (!xml_is(xml, MAIN, "x") ||
+            !add_index(p->book, &field->mapping, index_of(xml, "v", 0))) {
+          return false;
+        }
+      }
+    } else if (xml_is(xml, MAIN, "groupItems") &&
+               !read_values(p, table, &field->values)) {
+      return false;
+    }
+  }
+  table->partial |= !field->values.count || field->group == UNGROUPED;
+  return !xml->problem;
+}
+
 static bool read_cache(Package *p, Pivot *table) {
   XmlReader *xml = p->xml;
   if (!xml_is(xml, MAIN, "pivotCacheDefinition")) {
@@ -109,31 +162,39 @@ static bool read_cache(Package *p, Pivot *table) {
       }
       field->name = label(p, "name");
       table->partial |= !field->name || xml_get(xml, XML_NONE, "formula") != NULL;
+      field->derived = !xml_true(xml_get(xml, XML_NONE, "databaseField"), true);
+      field->base = table->fields.count - 1;
       while (xml_child(xml, 3)) {
-        if (xml_is(xml, MAIN, "fieldGroup")) {
-          /* ECMA-376 18.10, fieldGroup: pivot items address the grouped
-           * labels (e.g. months), not the dates of the underlying records. */
-          List groups = {0};
-          while (xml_child(xml, 4)) {
-            if (xml_is(xml, MAIN, "rangePr")) {
-              field->months = same_text(xml_get(xml, XML_NONE, "groupBy"), "months") &&
-                              index_of(xml, "groupInterval", 1) == 1;
-            }
-            if (xml_is(xml, MAIN, "groupItems") && !read_values(p, table, &groups)) {
-              return false;
-            }
-          }
-          field->values = groups;
-          table->partial |= !groups.count || !field->months;
-        } else if (xml_is(xml, MAIN, "sharedItems") &&
-                   !read_values(p, table, &field->values)) {
+        if (xml_is(xml, MAIN, "fieldGroup") && !read_group(p, table, field)) {
+          return false;
+        }
+        if (xml_is(xml, MAIN, "sharedItems") &&
+            !read_values(p, table, &field->shared)) {
           return false;
         }
       }
+      if (!field->group) {
+        field->values = field->shared;
+      }
     }
   }
-  table->partial |=
-      !local || table->source.right - table->source.left + 1 != table->fields.count;
+  int width = table->source.right - table->source.left + 1;
+  table->partial |= !local || width > table->fields.count;
+  for (int i = 0; i < table->fields.count; i++) {
+    Field *f = &AT(table->fields, Field, i);
+    if (f->derived != (i >= width) || f->base < 0 || f->base >= width ||
+        f->base >= table->fields.count || (!f->derived && f->base != i)) {
+      table->partial = true;
+    } else if (f->group == DISCRETE) {
+      table->partial |=
+          !f->mapping.count ||
+          f->mapping.count != AT(table->fields, Field, f->base).shared.count;
+      for (int j = 0; j < f->mapping.count; j++) {
+        int k = AT(f->mapping, int, j);
+        table->partial |= k < 0 || k >= f->values.count;
+      }
+    }
+  }
   return !xml->problem && table->fields.count;
 }
 
@@ -149,7 +210,17 @@ static bool read_fields(Package *p, Pivot *table) {
     }
     Field *field = &AT(table->fields, Field, n++);
     field->caption = label(p, "name");
-    table->partial |= xml_true(xml_get(xml, XML_NONE, "autoShow"), false);
+    if (xml_true(xml_get(xml, XML_NONE, "autoShow"), false)) {
+      PivotFilter *filter = append(p->book, &table->filters, sizeof *filter);
+      if (!filter) {
+        return false;
+      }
+      filter->field = n - 1;
+      filter->measure = index_of(xml, "rankBy", -1);
+      filter->rank = index_of(xml, "itemPageCount", 10);
+      filter->bottom = !xml_true(xml_get(xml, XML_NONE, "topAutoShow"), true);
+      table->partial |= filter->measure < 0 || filter->rank <= 0;
+    }
     while (xml_child(xml, 3)) {
       if (!xml_is(xml, MAIN, "items")) {
         continue;
@@ -203,10 +274,18 @@ static bool read_axis(Package *p, Pivot *table, Axis *axis, bool fields) {
     entry->grand = type && !strcmp(type, "grand");
     entry->skip = type && !strcmp(type, "blank");
     entry->subtotal = type && strcmp(type, "data") && !entry->grand && !entry->skip;
-    /* Other explicit subtotal functions override the data field. Avoid
-     * treating them as ordinary group totals until those overrides are read. */
-    if (entry->subtotal && strcmp(type, "default") && strcmp(type, "sum")) {
-      table->partial = true;
+    /* ECMA-376 ST_ItemType uses different tokens from ST_DataConsolidateFunction. */
+    entry->function = UNKNOWN;
+    if (entry->subtotal && strcmp(type, "default")) {
+      static const char *const functions[] = {"sum",     "countA", "count",   "avg",
+                                              "min",     "max",    "product", "stdDev",
+                                              "stdDevP", "var",    "varP"};
+      for (int i = SUM; i < UNKNOWN; i++) {
+        if (!strcmp(type, functions[i])) {
+          entry->function = i;
+        }
+      }
+      table->partial |= entry->function == UNKNOWN;
     }
     entry->measure = index_of(xml, "i", 0);
     int repeat = index_of(xml, "r", 0);
@@ -279,6 +358,107 @@ static bool complete_axis(Pivot *table, Axis *axis, int extent) {
   return true;
 }
 
+/* ECMA-376 §18.10 filter, ST_PivotFilterType. Caption operands are
+ * stringValue1/2. Numeric comparisons use the nested customFilter values. */
+static bool read_filter(Package *p, Pivot *table) {
+  XmlReader *xml = p->xml;
+  const char *type = xml_get(xml, XML_NONE, "type");
+  int field = index_of(xml, "fld", -1);
+  if (!type || field < 0 || field >= table->fields.count ||
+      xml_get(xml, XML_NONE, "iMeasureHier")) {
+    return false;
+  }
+  PivotFilter *f = append(p->book, &table->filters, sizeof *f);
+  if (!f) {
+    return false;
+  }
+  f->field = field;
+  f->measure = -1;
+  if (!strcmp(type, "count")) {
+    f->measure = index_of(xml, "iMeasureFld", -1);
+    if (f->measure < 0 || !xml_child(xml, 3) || !xml_is(xml, MAIN, "autoFilter") ||
+        !xml_child(xml, 4) || !xml_is(xml, MAIN, "filterColumn") ||
+        !xml_child(xml, 5) || !xml_is(xml, MAIN, "top10") ||
+        xml_true(xml_get(xml, XML_NONE, "percent"), false)) {
+      return false;
+    }
+    f->rank = index_of(xml, "val", -1);
+    f->bottom = !xml_true(xml_get(xml, XML_NONE, "top"), true);
+    return f->rank > 0;
+  }
+  if (!strncmp(type, "caption", 7)) {
+    type += 7;
+  } else if (!strncmp(type, "value", 5)) {
+    type += 5;
+    f->measure = index_of(xml, "iMeasureFld", -1);
+    if (f->measure < 0 || f->measure >= table->measures.count) {
+      return false;
+    }
+  } else if (!strncmp(type, "date", 4)) {
+    f->date = true;
+    type += 4;
+    if (!strcmp(type, "OlderThan")) {
+      type = "LessThan";
+    } else if (!strcmp(type, "OlderThanOrEqual")) {
+      type = "LessThanOrEqual";
+    } else if (!strcmp(type, "NewerThan")) {
+      type = "GreaterThan";
+    } else if (!strcmp(type, "NewerThanOrEqual")) {
+      type = "GreaterThanOrEqual";
+    }
+  } else {
+    return false;
+  }
+  static const char *const names[] = {
+      "Equal",       "NotEqual",           "LessThan", "LessThanOrEqual",
+      "GreaterThan", "GreaterThanOrEqual", "Between",  "NotBetween",
+      "BeginsWith",  "NotBeginsWith",      "EndsWith", "NotEndsWith",
+      "Contains",    "NotContains"};
+  int i = 0;
+  while (i <= NOT_CONTAINS && strcmp(type, names[i])) {
+    i++;
+  }
+  if (i > NOT_CONTAINS || ((f->date || f->measure >= 0) && i > OUTSIDE)) {
+    return false;
+  }
+  f->comparison = i;
+  bool pair = i == BETWEEN || i == OUTSIDE;
+  f->first = label(p, "stringValue1");
+  f->second = label(p, "stringValue2");
+  if (f->measure < 0 && !f->date) {
+    return f->first && (!pair || f->second);
+  }
+  int count = 0;
+  while (xml_child(xml, 3)) {
+    if (!xml_is(xml, MAIN, "autoFilter")) {
+      return false;
+    }
+    while (xml_child(xml, 4)) {
+      if (!xml_is(xml, MAIN, "filterColumn")) {
+        return false;
+      }
+      while (xml_child(xml, 5)) {
+        if (!xml_is(xml, MAIN, "customFilters")) {
+          return false;
+        }
+        while (xml_child(xml, 6)) {
+          if (!xml_is(xml, MAIN, "customFilter") || count >= 2) {
+            return false;
+          }
+          const char *v = xml_get(xml, XML_NONE, "val");
+          double *target = count++ ? &f->high : &f->low;
+          *target = xml_number(v, NAN);
+          if (!isfinite(*target) &&
+              !(f->date && v && pivot_date(v, p->book->from_1904, target))) {
+            return false;
+          }
+        }
+      }
+    }
+  }
+  return count == 1 + pair && (!pair || f->low <= f->high);
+}
+
 static bool read_table(Package *p, Pivot *table) {
   XmlReader *xml = p->xml;
   if (!xml_is(xml, MAIN, "pivotTableDefinition")) {
@@ -312,7 +492,9 @@ static bool read_table(Package *p, Pivot *table) {
         }
       }
     } else if (xml_is(xml, MAIN, "filters")) {
-      table->partial = true;
+      while (xml_child(xml, 2)) {
+        table->partial |= !xml_is(xml, MAIN, "filter") || !read_filter(p, table);
+      }
     } else if (xml_is(xml, MAIN, "dataFields")) {
       while (xml_child(xml, 2)) {
         if (!xml_is(xml, MAIN, "dataField")) {
@@ -333,7 +515,8 @@ static bool read_table(Package *p, Pivot *table) {
         }
         const char *show = xml_get(xml, XML_NONE, "showDataAs");
         table->partial |= (show && strcmp(show, "normal")) || m->subtotal == UNKNOWN;
-        if (m->field < 0 || m->field >= table->fields.count) {
+        if (m->field < 0 || m->field >= table->fields.count ||
+            AT(table->fields, Field, m->field).derived) {
           return false;
         }
       }
@@ -352,6 +535,16 @@ static bool read_table(Package *p, Pivot *table) {
        !complete_axis(table, &table->columns,
                       table->area.right - table->area.left + 1))) {
     table->partial = true;
+  }
+  bool value_filter = false;
+  for (int i = 0; i < table->filters.count; i++) {
+    PivotFilter *filter = &AT(table->filters, PivotFilter, i);
+    Field *field = &AT(table->fields, Field, filter->field);
+    table->partial |= !field->dimension && !field->page;
+    if (filter->measure >= 0) {
+      table->partial |= value_filter || filter->measure >= table->measures.count;
+      value_filter = true;
+    }
   }
   table->partial |=
       (table->rows.measures && table->columns.measures) ||

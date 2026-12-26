@@ -71,8 +71,8 @@ def write_report(path):
             <pivotField axis="axisPage"><items><item x="1"/><item x="0"/></items></pivotField>
           </pivotFields>
           <rowFields count="2"><field x="0"/><field x="1"/></rowFields>
-          <rowItems count="6"><i><x/><x/></i><i r="1"><x v="1"/></i><i t="sum"><x/></i>
-            <i><x v="1"/><x v="1"/></i><i t="sum"><x v="1"/></i><i t="grand"><x/></i></rowItems>
+          <rowItems count="6"><i><x/><x/></i><i r="1"><x v="1"/></i><i t="default"><x/></i>
+            <i><x v="1"/><x v="1"/></i><i t="default"><x v="1"/></i><i t="grand"><x/></i></rowItems>
           <colFields count="1"><field x="-2"/></colFields>
           <colItems count="2"><i><x/></i><i i="1"><x v="1"/></i></colItems>
           <pageFields count="1"><pageField fld="3" item="1"/></pageFields>
@@ -127,3 +127,58 @@ P2	3
 """
     script.write_text(text)
     subprocess.run([steps, script], check=True)
+
+
+def check_modes(folder, steps, tool):
+    original = folder / 'report.xlsx'
+    write_report(original)
+    path = folder / 'modes.xlsx'
+
+    def verify(changes, checks, warning=False):
+        with zipfile.ZipFile(original) as src, zipfile.ZipFile(path, 'w') as out:
+            for name in src.namelist():
+                text = src.read(name).decode()
+                for part, before, after in changes:
+                    if name == 'xl/' + part + '.xml':
+                        assert before in text, before
+                        text = text.replace(before, after)
+                out.writestr(name, text)
+        assert subprocess.check_output([tool, path, '--omissions']) == (b'pivotTable\n' if warning else b'')
+        script = path.with_suffix('.txt')
+        script.write_text(f'open {path.name}\nsave ods\nset H3\t40\n' + checks)
+        subprocess.run([steps, script], check=True)
+
+    for kind, value in [('avg', 25), ('sum', 50), ('count', 2), ('countA', 2), ('min', 10),
+                        ('max', 40), ('product', 400), ('stdDevP', 15), ('var', 450), ('varP', 225)]:
+        verify([('p', 't="default"', f't="{kind}"')],
+               f'B6\t{value}\nC6\t{value}\nB9\t80\nC9\t3\n')
+
+    def filtered(attrs, body='', field=0):
+        return [('p', '</pivotTableDefinition>',
+                 f'<filters><filter fld="{field}" {attrs}>{body}</filter></filters></pivotTableDefinition>')]
+
+    verify(filtered('type="captionBeginsWith" stringValue1="nO"'), 'B9\t50\nC9\t2\n')
+    body = ('<autoFilter><filterColumn colId="0"><customFilters>'
+            '<customFilter operator="greaterThan" val="45"/></customFilters></filterColumn></autoFilter>')
+    verify(filtered('type="valueGreaterThan" iMeasureFld="0"', body),
+           'B9\t50\nC9\t2\nset H4\t60\nB9\t110\nset H3\t20\nB9\t60\n')
+    verify(filtered('type="dateNewerThan"', body.replace('45', '2026-01-15'), 1), 'B9\t70\nC9\t2\n')
+    verify(filtered('type="count" iMeasureFld="0"', '<autoFilter><filterColumn colId="0"><top10 val="1"/></filterColumn></autoFilter>'),
+           'B9\t50\nset H4\t60\nB9\t60\nset H3\t50\nB9\t120\n')
+    verify([('p', '<pivotField axis="axisRow">', '<pivotField axis="axisRow" autoShow="1" topAutoShow="0" itemPageCount="1" rankBy="0">')], 'B9\t30\n')
+    verify(filtered('type="unknown"'), 'B9\t60\n', True)
+    verify([('cache', 'groupBy="months"', 'groupBy="quarters"'),
+            ('cache', '2026-02', '2026-04'), ('s', '2026-02', '2026-04')], 'B5\t40\nB9\t80\n')
+    verify([('cache', 'groupBy="months"', 'groupBy="days" groupInterval="31"')], 'B5\t40\nB9\t80\n')
+    verify([('cache', 'groupBy="months"', 'groupBy="years"'),
+            ('cache', '2026-02', '2027-02'), ('s', '2026-02', '2027-02')], 'B5\t40\nB9\t80\n')
+    verify([('cache', '<rangePr groupBy="months"', '<rangePr startNum="0" endNum="19" groupInterval="10"'),
+            ('s', 't="inlineStr"><is><t>2026-01-01</t></is>', '><v>9</v>'),
+            ('s', 't="inlineStr"><is><t>2026-02-01</t></is>', '><v>10</v>')],
+           'B5\t40\nB9\t80\nset G3\t8\nB4\t50\n')
+    derived = ('<cacheField databaseField="0" name="Area"><fieldGroup base="0">'
+               '<discretePr><x v="1"/><x v="0"/></discretePr><groupItems><s v="S"/><s v="N"/>'
+               '</groupItems></fieldGroup></cacheField>')
+    verify([('cache', '</cacheFields>', derived + '</cacheFields>'),
+            ('p', '</pivotFields>', '<pivotField><items><item x="1"/><item x="0"/></items></pivotField></pivotFields>'),
+            ('p', '<field x="0"/>', '<field x="4"/>')], 'B6\t50\nB8\t30\nB9\t80\n')

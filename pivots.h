@@ -11,10 +11,27 @@ typedef struct {
   int count;
 } List;
 
+typedef enum {
+  UNGROUPED,
+  RANGE,
+  SECONDS,
+  MINUTES,
+  HOURS,
+  DAYS,
+  MONTHS,
+  QUARTERS,
+  YEARS,
+  DISCRETE
+} Grouping;
+
 typedef struct {
   const char *name, *caption;
   List values, items;
-  bool page, months, dimension;
+  bool page, derived, dimension;
+  int base;
+  Grouping group;
+  List shared, mapping;
+  double start, end, interval;
   int selection;
 } Field;
 
@@ -49,6 +66,7 @@ typedef struct {
   List indices;
   int measure;
   bool grand, subtotal, skip;
+  Aggregate function;
 } Entry;
 
 typedef struct {
@@ -57,11 +75,37 @@ typedef struct {
   bool measures;
 } Axis;
 
+typedef enum {
+  EQUAL,
+  UNEQUAL,
+  LESS,
+  LESS_EQUAL,
+  GREATER,
+  GREATER_EQUAL,
+  BETWEEN,
+  OUTSIDE,
+  BEGINS,
+  NOT_BEGINS,
+  ENDS,
+  NOT_ENDS,
+  CONTAINS,
+  NOT_CONTAINS
+} Comparison;
+
+typedef struct {
+  int field, measure;
+  Comparison comparison;
+  const char *first, *second;
+  double low, high;
+  bool date, bottom;
+  int rank;
+} PivotFilter;
+
 typedef struct Pivot {
   const struct Pivot *next;
   WorkbookArea area, source;
   const char *sheet;
-  List fields, measures;
+  List fields, measures, filters;
   Axis rows, columns;
   const char *definition, *cache, *records, *records_id;
   int64_t record_count;
@@ -70,6 +114,7 @@ typedef struct Pivot {
 
 #define AT(list, type, i) (((type *)(list).data)[i])
 
+bool pivot_date(const char *text, bool from_1904, double *serial);
 void pivot_warning(Workbook *book, Sheet *sheet);
 
 #endif
