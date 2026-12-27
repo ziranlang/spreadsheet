@@ -8,8 +8,8 @@ measures. The larger case repeats the four source rows 1,024 times for the first
 table, keeping the second table and the number of displayed categories fixed.
 
 The table shows median process CPU times in microseconds from 31 measured runs per
-row after one warm-up, on Linux x86-64 with GCC 14.2.0, Spreadsheet `edf82bb` and
-Formula `d4efa60`. Import and reopen include reading formula results. Save includes
+row after one warm-up, on Linux x86-64 with GCC 14.2.0, Spreadsheet `668fcf0` and
+Formula `ca2c6af`. Import and reopen include reading formula results. Save includes
 compression. Result edit averages 100 changes to a displayed cell with a dependent
 formula check. Source edit averages 100 changes to the underlying sales amount
 (10 for the larger case), checking the detail and grand total through `GETPIVOTDATA`
@@ -19,11 +19,11 @@ measure editor latency or scaling with the number of categories.
 
 | Input | Output | Import XLSX | Save | Reopen | Result edit | Source edit | Output bytes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Ordered | Gnumeric | 127 | 59 | 179 | 1.32 | 2.42 | 2652 |
-| Ordered | ODS | 129 | 231 | 398 | 1.33 | 2.44 | 6696 |
-| Reversed | Gnumeric | 128 | 72 | 187 | 1.26 | 2.35 | 2810 |
-| Reversed | ODS | 135 | 227 | 401 | 1.34 | 2.50 | 6834 |
-| Grouped | Gnumeric | 85 | 48 | 131 | 1.35 | 2.49 | 2558 |
-| Grouped | ODS | 79 | 185 | 307 | 1.23 | 2.44 | 6681 |
-| 4,096 rows | Gnumeric | 9834 | 2845 | 9996 | 1.30 | 300.4 | 86832 |
-| 4,096 rows | ODS | 10220 | 10885 | 20662 | 1.39 | 345.8 | 50646 |
+| Ordered | Gnumeric | 115 | 55 | 157 | 1.21 | 2.28 | 2676 |
+| Ordered | ODS | 115 | 207 | 347 | 1.19 | 2.28 | 6848 |
+| Reversed | Gnumeric | 115 | 53 | 158 | 1.16 | 2.23 | 2834 |
+| Reversed | ODS | 119 | 203 | 354 | 1.22 | 2.30 | 6982 |
+| Grouped | Gnumeric | 73 | 42 | 117 | 1.17 | 2.41 | 2587 |
+| Grouped | ODS | 78 | 177 | 296 | 1.23 | 2.50 | 6837 |
+| 4,096 rows | Gnumeric | 8312 | 2721 | 8788 | 1.22 | 339.6 | 86883 |
+| 4,096 rows | ODS | 8217 | 9244 | 17250 | 1.23 | 344.3 | 50813 |
