@@ -578,10 +578,13 @@ static void read_property(Input *in, const char *role, const char *name,
 static const char *kept_formula(Input *in, const char *text, size_t length) {
   XmlText formula = {NULL, 0, 0, false};
   xml_put(&formula, "=");
-  xml_put_bytes(&formula, text, length);
-  const char *kept = formula.failed || length > FORMULA_TEXT_LIMIT - 1
+  XmlText decoded = {0};
+  gnumeric_plain_formula(text, length, &decoded);
+  if (!decoded.failed) xml_put_bytes(&formula, decoded.text, decoded.length);
+  const char *kept = formula.failed || decoded.failed || formula.length > FORMULA_TEXT_LIMIT
                          ? NULL
                          : workbook_text(in->book, formula.text, formula.length);
+  xml_free(&decoded);
   xml_free(&formula);
   return kept;
 }

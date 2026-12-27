@@ -281,6 +281,9 @@ int main(int count, char **args) {
         WorkbookPlot *plot = chart->plots + p;
         for (int i = 0; i < plot->count; i++) {
           WorkbookSeries *row = plot->series + i;
+          if (row->point_count && plot->kind == CHART_WATERFALL && row->labels) {
+            printf("%s\n", row->labels);
+          }
           printf("%d %d", plot->kind, row->point_count);
           workbook_chart_values(book, 0, row->values, plot_value, NULL);
           puts("");

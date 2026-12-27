@@ -100,7 +100,7 @@ if __name__ == '__main__':
         fixture(path, '<drawing r:id="r1"/>', 'live')
         check(['chart'])
         subprocess.run([reader, path, '--waterfall'], check=True)
-        for kind, expected in [('cached', '12 1 9 - -2 7'), ('funnel', '13 0 7 -3 2'),
+        for kind, expected in [('cached', '={"001",#N/A,#N/A,"Net ""total"""}\n12 1 9 - -2 7'), ('funnel', '13 0 7 -3 2'),
                                ('boxWhisker', '16 0 7 -3 2'), ('treemap', '17 0 7 -3 2'),
                                ('sunburst', '18 0 7 -3 2')]:
             fixture(path, '<drawing r:id="r1"/>', kind)
