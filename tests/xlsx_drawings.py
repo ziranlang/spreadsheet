@@ -99,6 +99,12 @@ def check(tool, path):
 
     image = read(picture('r:embed="r1"'))
     assert len(image) == 1 and b'SheetObjectImage' in image[0], image
+    def transformed(attrs):
+        return picture('r:embed="r1"').replace('<spPr>', f'<spPr><a:xfrm {attrs}/>')
+
+    for attrs in ('flipH="1"', 'flipV="true"', 'rot="5400000"', 'rot="-10800000"'):
+        assert not read(transformed(attrs), b'pictureTransform\n')
+    assert read(transformed('rot="10800000" flipH="1" flipV="1"')) == image
     assert read(picture('r:link="r1"')) == image
     assert read(picture('r:link="r2" r:embed="r1"'), b'linkedPicture\n') == image
     for index in (2, 3, 4, 5):

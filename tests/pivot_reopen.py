@@ -47,9 +47,23 @@ function verify(bytes: Uint8Array, results: string[], grouped: boolean, warning:
     beforeArray.release();
     const beforeItem = book.snapshot()!;
     check("new item", book.setCell(0, 2, grouped ? 5 : 17, "West"), true);
-    check("unavailable layout", book.importOmissions().join(","), "pivotTable");
+    check("new item warnings", book.importOmissions().join(","), grouped ? "pivotTable" : "");
+    if (!grouped) {
+      check("new row", book.cellDisplay(0, 3, 0), "West");
+      check("moved grand total", book.cellDisplay(0, 4, 0), "Grand Total");
+      check("West lookup", book.cellValue(0, 10, 15), 20);
+      check("expanded total", book.cellValue(0, 4, 3), 100);
+    }
     check("intact total", book.cellValue(0, 0, 15), expected);
     check("undo new item", book.restore(beforeItem), true);
+    if (!grouped) {
+      check("growth obstacle", book.setCell(0, 4, 0, "keep"), true);
+      check("blocked growth", book.setCell(0, 2, 17, "West"), true);
+      check("unavailable layout", book.importOmissions().join(","), "pivotTable");
+      check("intact obstacle", book.cellDisplay(0, 4, 0), "keep");
+      check("unchanged layout", book.cellDisplay(0, 3, 0), "Grand Total");
+      check("undo blocked growth", book.restore(beforeItem), true);
+    }
     beforeItem.release();
     check("restored warnings", book.importOmissions().join(","), "");
   }

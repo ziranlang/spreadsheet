@@ -6,7 +6,7 @@
 - Keep Excel table growth, structured references and table styling through Gnumeric and ODS saves.
 - Grow pivot layouts into free cells and leave conflicting subtotal intersections blank.
 - Save plain XLSX files and preserve external package parts on supported cell edits.
-- Read Excel stock and surface plots and warn about skipped chart extensions and broken links.
+- Warn about skipped chart extensions, rotated or mirrored pictures, extended rules and broken links.
 - Filter edits by date groups, calendar periods, averages, colors and icons.
 - Refresh pivot percentages, cumulative totals, simultaneous measures and calendar filters.
 - Recalculate formula thresholds for conditional colors, bars and icons.

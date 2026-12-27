@@ -96,6 +96,7 @@ export interface Workbook {
 
 export interface SheetLayout {
   id: number;
+  features: string[];
   cells: CellPosition[];
   styles: MergeRange[];
   merges: MergeRange[];

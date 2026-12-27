@@ -239,6 +239,7 @@ static zx_value cell_count(zx_value self, zx_value arguments) {
 typedef struct {
   zx_value styles;
   int32_t remaining;
+  bool rules;
 } Layout;
 
 static zx_value area_record(const WorkbookArea *area) {
@@ -250,7 +251,7 @@ static zx_value area_record(const WorkbookArea *area) {
 static void layout_style(void *state, const WorkbookArea *area,
                          const WorkbookLook *look) {
   Layout *layout = state;
-  (void)look;
+  layout->rules |= look->rules != NULL;
   if (layout->remaining > 0) {
     zxv_append(layout->styles, area_record(area));
     layout->remaining--;
@@ -285,14 +286,18 @@ static zx_value sheet_layout(zx_value self, zx_value arguments) {
   if (needed > limit) {
     return zxv_null();
   }
-  Layout layout = {zxv_array(), limit - (int32_t)needed};
+  Layout layout = {zxv_array(), limit - (int32_t)needed, false};
   if (!look_regions(book, sheet->looks, WORKBOOK_ROWS, layout_style, &layout) ||
       layout.remaining < 0) {
     return zxv_null();
   }
   zx_value cells = zxv_array(), merges = zxv_array();
   Cursor cursor = workbook_cursor(&sheet->cells, NULL);
-  while (workbook_next(&cursor)) {
+  bool arrays = false, rich_text = false;
+  Cell *cell;
+  while ((cell = workbook_next(&cursor))) {
+    arrays |= cell->part != NULL || (cell->formula && cell->formula->array);
+    rich_text |= cell->marks && cell->marks[0] == '@';
     zxv_append(cells, zxv_record("row", zxv_number(cursor.row), "column",
                                  zxv_number(cursor.column)));
   }
@@ -301,6 +306,36 @@ static zx_value sheet_layout(zx_value self, zx_value arguments) {
   }
   zx_value result =
       zxv_record("cells", cells, "merges", merges, "styles", layout.styles);
+  /* These relationships cannot be recovered from cell text and appearance. */
+  zx_value features = zxv_array();
+  if (arrays) {
+    zxv_append(features, zxv_string("arrayFormula"));
+  }
+  if (rich_text) {
+    zxv_append(features, zxv_string("richText"));
+  }
+  if (layout.rules || sheet->visuals) {
+    zxv_append(features, zxv_string("rules"));
+  }
+  if (sheet->tables) {
+    zxv_append(features, zxv_string("table"));
+  }
+  if (sheet->pivots || sheet->incomplete_pivots) {
+    zxv_append(features, zxv_string("pivotTable"));
+  }
+  if (sheet->filtered) {
+    zxv_append(features, zxv_string("filter"));
+  }
+  if (sheet->secret) {
+    zxv_append(features, zxv_string("veryHidden"));
+  }
+  if (book->from_1904) {
+    zxv_append(features, zxv_string("date1904"));
+  }
+  if (book->names && book->names->count) {
+    zxv_append(features, zxv_string("definedNames"));
+  }
+  zxv_set(result, zxv_string("features"), features);
   zxv_set(result, zxv_string("id"), zxv_number(sheet->id));
   zxv_set(result, zxv_string("rows"), axis_layout(sheet->rows));
   zxv_set(result, zxv_string("columns"), axis_layout(sheet->columns));
@@ -1191,7 +1226,8 @@ static void zx_module_init(void) {
       "export interface AxisSpan { first: number; last: number; points: number; "
       "hidden: boolean; }\n"
       "export interface CellPosition { row: number; column: number; }\n"
-      "export interface SheetLayout { id: number; cells: CellPosition[]; styles: "
+      "export interface SheetLayout { id: number; features: string[]; cells: "
+      "CellPosition[]; styles: "
       "MergeRange[]; merges: MergeRange[]; "
       "rows: AxisSpan[]; columns: AxisSpan[]; defaultWidth: number; defaultHeight: "
       "number; }\n"

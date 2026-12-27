@@ -54,4 +54,11 @@ if __name__ == '__main__':
           ['colorScale', 'dataBar', 'iconSet'])
     check(tool, '<drawing r:id="r1"/>',
           ['table', 'pivotTable', 'groupedShapes', 'linkedPicture'], True)
-    print('3 synthetic import reports passed')
+    extended = ('<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}">'
+                '<v:conditionalFormattings xmlns:v="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">'
+                '<v:conditionalFormatting><v:cfRule type="dataBar" priority="1"/>'
+                '<xm:sqref xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">A1</xm:sqref>'
+                '</v:conditionalFormatting></v:conditionalFormattings></ext></extLst>')
+    check(tool, extended, ['conditionalFormatting'])
+    check(tool, extended.replace('2009/9/main', 'other'), [])
+    print('5 synthetic import reports passed')

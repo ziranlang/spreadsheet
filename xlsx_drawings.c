@@ -364,10 +364,15 @@ static void read_object(Input *in, const Anchor *anchor, const Mapping *parent) 
     shape.flip_down = signbit(box.sy);
     anchor = &child;
     if (!t.offset || !t.extent || t.unsupported ||
-        !isfinite(child.left + child.top + child.width + child.height) ||
-        (picture && (shape.flip_across || shape.flip_down))) {
+        !isfinite(child.left + child.top + child.width + child.height)) {
       anchor = NULL;
     }
+  }
+  /* A picture has no direction field. A reflected or rotated bitmap
+   * would display different content, even with the correct anchor. */
+  if (picture && (t.unsupported || shape.flip_across || shape.flip_down)) {
+    in->book->xlsx_omissions |= OMIT_PICTURE_TRANSFORM;
+    anchor = NULL;
   }
   if (anchor && (!picture || shape.picture)) {
     shape_add(in->package, in->sheet, in->objects, in->pictures, &shape, anchor);

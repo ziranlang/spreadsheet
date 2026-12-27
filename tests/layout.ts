@@ -9,6 +9,7 @@ book.setColumnWidth(0, 2, 4, 120);
 const layout = book.sheetLayout(0, 5);
 if (
   !layout ||
+  layout.features.length !== 0 ||
   layout.cells.length !== 1 ||
   layout.cells[0].row !== 1000000 ||
   layout.cells[0].column !== 16383 ||
@@ -22,6 +23,10 @@ if (
   book.sheetLayout(1, 5) !== null
 ) {
   throw new Error("Incomplete sparse layout or missing limit");
+}
+book.setArray(0, 10, 0, 11, 0, "={1;2}");
+if (!book.sheetLayout(0, 10)?.features.includes("arrayFormula")) {
+  throw new Error("Sparse layout missed array relationship");
 }
 book.free();
 console.log("Sparse layout passed");

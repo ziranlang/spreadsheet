@@ -15,7 +15,8 @@ enum {
   CHART,
   CORE,
   CHART_EX,
-  COMPAT
+  COMPAT,
+  X14
 };
 
 extern const XmlSpace xlsx_spaces[];
@@ -40,7 +41,9 @@ enum {
   OMIT_LINKED_IMAGE = 128,
   OMIT_CHART = 256,
   OMIT_EXTERNAL = 512,
-  OMIT_MACRO = 1024
+  OMIT_MACRO = 1024,
+  OMIT_PICTURE_TRANSFORM = 2048,
+  OMIT_CONDITIONAL = 4096
 };
 
 /* Part 2, 9.3: what a part of the package points to. */

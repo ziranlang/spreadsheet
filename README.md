@@ -10,6 +10,9 @@ undo and files. Formulas come from `ziran/formula`, which follows OpenFormula.
 - `sheetLayout(sheet, limit)` returns sparse cells, style rectangles, row and
   column spans, defaults and merged areas. It returns `null` if their combined
   record count exceeds the limit. Empty space between records costs no entries.
+  `features` flags array formulas, rich text, rules, filters, tables, pivots,
+  hidden sheets marked veryHidden, the 1904 date system and defined names
+  that a plain cell grid cannot describe. Check chart and object APIs too.
 - `fileBytes(name)` returns the document as a `.gnumeric`, `.ods`, `.xlsx` or `.csv` file.
   CSV holds the first sheet. A `null` result means the writer cannot safely
   encode the document. Leave the destination untouched in that case.

@@ -27,6 +27,7 @@ const XmlSpace xlsx_spaces[] = {
      CORE},
     {"http://purl.org/dc/elements/1.1/", "dc", CORE},
     {"http://purl.org/dc/terms/", "dcterms", CORE},
+    {"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main", "x14", X14},
     {NULL, NULL, 0}};
 
 void workbook_import_omissions(const Workbook *book, WorkbookFunctionVisit visit,
@@ -44,7 +45,9 @@ void workbook_import_omissions(const Workbook *book, WorkbookFunctionVisit visit
                   {OMIT_LINKED_IMAGE, "linkedPicture"},
                   {OMIT_CHART, "chart"},
                   {OMIT_EXTERNAL, "externalWorkbook"},
-                  {OMIT_MACRO, "vbaProject"}};
+                  {OMIT_MACRO, "vbaProject"},
+                  {OMIT_PICTURE_TRANSFORM, "pictureTransform"},
+                  {OMIT_CONDITIONAL, "conditionalFormatting"}};
 
   for (size_t i = 0; i < sizeof features / sizeof *features; i++) {
     if (book->xlsx_omissions & features[i].bit) {
@@ -1119,6 +1122,18 @@ static bool read_worksheet(SheetInput *of) {
         WorkbookArea area;
         if (read_area(attribute(in, "ref"), &area)) {
           workbook_add_merge(in->book, sheet, &area);
+        }
+      }
+    } else if (named(in, "extLst")) {
+      /* MS-XLSX 2.6.2. An extension may amend a classic rule or carry the
+       * only copy of it. Keep the classic rule, but report the skipped part. */
+      while (xml_child(in->xml, 2)) {
+        if (named(in, "ext")) {
+          while (xml_child(in->xml, 3)) {
+            if (xml_is(in->xml, X14, "conditionalFormattings")) {
+              in->book->xlsx_omissions |= OMIT_CONDITIONAL;
+            }
+          }
         }
       }
     } else if (named(in, "conditionalFormatting")) {
