@@ -220,6 +220,7 @@ export interface ChartAxis {
 }
 
 export interface ChartPlot {
+  geography?: string;
   underflow?: number;
   overflow?: number;
   aggregate?: boolean;

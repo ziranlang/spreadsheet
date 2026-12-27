@@ -836,7 +836,7 @@ static zx_value chart_plot(Workbook *book, int32_t sheet, const WorkbookPlot *pl
   static const char *const kinds[CHART_KINDS] = {
       "columns", "bars",    "lines", "areas", "pie",     "ring",
       "scatter", "bubbles", "radar", "stock", "surface", "surface3d", "waterfall",
-      "funnel", "histogram", "pareto", "boxWhisker", "treemap", "sunburst"};
+      "funnel", "histogram", "pareto", "boxWhisker", "treemap", "sunburst", "regionMap"};
   static const char *const groupings[] = {"", "stacked", "percent"};
   zx_value item = zxv_object(), list = zxv_array();
   for (int32_t at = 0; at < plot->count; at++) {
@@ -859,6 +859,7 @@ static zx_value chart_plot(Workbook *book, int32_t sheet, const WorkbookPlot *pl
     put(item, "binCount", zxv_number(plot->bin_count));
     put(item, "leftClosed", zxv_boolean(plot->left_closed));
   }
+  if (plot->geography) put(item, "geography", zxv_string(plot->geography));
   if (plot->kind == CHART_BOX) put(item, "inclusiveQuartiles", zxv_boolean(plot->inclusive_quartiles));
   put(item, "series", list);
   return item;
@@ -1394,7 +1395,7 @@ static void zx_module_init(void) {
       "(number "
       "| null)[]; line: boolean; markers: boolean; smooth: boolean; width: number; "
       "showValues: boolean; trend: string; }\n"
-      "export interface ChartPlot { underflow?: number; overflow?: number; aggregate?: boolean; "
+      "export interface ChartPlot { geography?: string; underflow?: number; overflow?: number; aggregate?: boolean; "
       "binWidth?: number; binCount?: number; leftClosed?: boolean; "
       "inclusiveQuartiles?: boolean; kind: string; grouping: string; second: boolean; "
       "varied: boolean; filled: boolean; gap: number; overlap: number; hole: number; "
@@ -1434,6 +1435,7 @@ static void zx_module_init(void) {
   zxv_load("./pivot_refresh.c");
   zxv_load("./xlsx_looks.c");
   zxv_load("./xlsx_drawings.c");
+  zxv_load("./xlsx_geography.c");
   zxv_load("./xlsx_charts.c");
   zxv_load("./ods.c");
   zxv_load("./ods_charts.c");

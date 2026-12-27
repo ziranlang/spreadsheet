@@ -264,6 +264,7 @@ typedef enum {
   CHART_BOX,
   CHART_TREEMAP,
   CHART_SUNBURST,
+  CHART_REGION_MAP,
   CHART_KINDS
 } WorkbookChartKind;
 
@@ -308,6 +309,7 @@ typedef struct {
   /* ChartEx histogram boundaries, zero selects automatic binning. */
   double bin_width, underflow, overflow;
   bool has_underflow, has_overflow, aggregate;
+  const char *geography;
   int32_t bin_count;
   bool left_closed, inclusive_quartiles;
   WorkbookSeries *series;

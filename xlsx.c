@@ -24,6 +24,7 @@ const XmlSpace xlsx_spaces[] = {
     {"http://schemas.microsoft.com/office/drawing/2014/chartex", "cx", CHART_EX},
     {"http://schemas.microsoft.com/office/drawing/2015/9/8/chartex", "cx1", CHART_EX},
     {"http://schemas.microsoft.com/office/drawing/2015/10/21/chartex", "cx2", CHART_EX},
+    {"http://schemas.microsoft.com/office/drawing/2016/5/10/chartex", "cx4", CHART_EX},
     {"http://schemas.openxmlformats.org/markup-compatibility/2006", "mc", COMPAT},
     {"http://schemas.openxmlformats.org/package/2006/metadata/core-properties", "cp",
      CORE},

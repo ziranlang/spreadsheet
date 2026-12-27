@@ -87,7 +87,8 @@ static const struct {
                   {"ZiranParetoPlot", CHART_PARETO},
                   {"ZiranBoxPlot", CHART_BOX},
                   {"ZiranTreeMapPlot", CHART_TREEMAP},
-                  {"ZiranSunburstPlot", CHART_SUNBURST}};
+                  {"ZiranSunburstPlot", CHART_SUNBURST},
+                  {"ZiranRegionMapPlot", CHART_REGION_MAP}};
 
 static const char *const axis_roles[4] = {"X-Axis", "Y-Axis", "X-Axis", "Y-Axis"};
 
@@ -338,6 +339,7 @@ static void put_plot(XmlText *out, const WorkbookChart *chart, const WorkbookPlo
     put_amount(out, "bin-count", plot->bin_count);
     put_flag(out, "left-closed", plot->left_closed);
   }
+  if (kind == CHART_REGION_MAP && plot->geography) put_property(out, "geography", plot->geography);
   if (kind == CHART_BOX) put_flag(out, "inclusive-quartiles", plot->inclusive_quartiles);
   put_flag(out, "vary-style-by-element", plot->varied);
   for (int32_t at = 0; at < plot->count; at++) {
@@ -532,6 +534,8 @@ static void read_property(Input *in, const char *role, const char *name,
     } else if (!strcmp(name, "ziran-filled") &&
                (plot->kind == CHART_SURFACE || plot->kind == CHART_SURFACE_3D)) {
       plot->filled = yes;
+    } else if (!strcmp(name, "geography") && plot->kind == CHART_REGION_MAP) {
+      plot->geography = workbook_text(in->book, text, strlen(text));
     } else if (!strcmp(name, "underflow")) {
       plot->has_underflow = true;
       plot->underflow = number;

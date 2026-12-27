@@ -21,6 +21,7 @@ enum {
 };
 
 extern const XmlSpace xlsx_spaces[];
+const char *xlsx_geography(Workbook *book, XmlReader *source);
 typedef struct XlsxTable XlsxTable;
 
 typedef struct {

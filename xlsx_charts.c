@@ -607,7 +607,7 @@ static bool extended_series(Input *in, ChartData *data, int count) {
     return xml_skip(xml);
   }
   static const char *const layouts[] = {"waterfall", "funnel", "clusteredColumn",
-                                        "paretoLine", "boxWhisker", "treemap", "sunburst"};
+                                        "paretoLine", "boxWhisker", "treemap", "sunburst", "regionMap"};
   int kind = CHART_WATERFALL;
   while (kind < CHART_KINDS && !same_text(layout, layouts[kind - CHART_WATERFALL])) kind++;
   if (kind == CHART_KINDS || kind == CHART_PARETO ||
@@ -629,6 +629,8 @@ static bool extended_series(Input *in, ChartData *data, int count) {
           break;
         }
       }
+    } else if (xml_is(xml, CHART_EX, "geography") && kind == CHART_REGION_MAP) {
+      plot->geography = xlsx_geography(in->book, xml);
     } else if (xml_is(xml, CHART_EX, "subtotals")) {
       int parent = xml->depth;
       while (xml_child(xml, parent)) {
@@ -670,6 +672,7 @@ static bool extended_series(Input *in, ChartData *data, int count) {
       plot->bin_count = (int32_t)n;
     }
   }
+  if (kind == CHART_REGION_MAP && (!plot->geography || !row->labels)) return false;
   return row->values && (kind != CHART_HISTOGRAM || binning || (plot->aggregate && row->labels));
 }
 
@@ -689,7 +692,7 @@ static bool read_extended_chart(Input *in) {
       int parent = xml->depth;
       while (xml_child(xml, parent)) {
         const char *type = xml_get(xml, XML_NONE, "type");
-        if ((same_text(type, "val") || same_text(type, "size")) && !entry->values) entry->values = dimension_formula(in);
+        if ((same_text(type, "val") || same_text(type, "size") || same_text(type, "colorVal")) && !entry->values) entry->values = dimension_formula(in);
         else if (same_text(type, "cat") && !entry->labels) entry->labels = dimension_formula(in);
         else return false;
       }

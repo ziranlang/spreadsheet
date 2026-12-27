@@ -280,7 +280,7 @@ int main(int count, char **args) {
     return count == 3 && !strcmp(args[2], "--refuse-gnumeric");
   }
   if (count == 3 && (!strcmp(args[2], "--plot-values") || !strcmp(args[2], "--plot-labels") ||
-                     !strcmp(args[2], "--binning"))) {
+                     !strcmp(args[2], "--geography") || !strcmp(args[2], "--binning"))) {
     for (int at = 0; at < workbook_object_count(book, 0); at++) {
       WorkbookChart *chart = workbook_chart(book, workbook_object(book, 0, at));
       if (!chart) continue;
@@ -288,6 +288,10 @@ int main(int count, char **args) {
         WorkbookPlot *plot = chart->plots + p;
         for (int i = 0; i < plot->count; i++) {
           WorkbookSeries *row = plot->series + i;
+          if (!strcmp(args[2], "--geography")) {
+            if (plot->geography) puts(plot->geography);
+            continue;
+          }
           if (!strcmp(args[2], "--plot-labels")) {
             if (row->labels) workbook_chart_values(book, 0, row->labels, plot_label, NULL);
             continue;

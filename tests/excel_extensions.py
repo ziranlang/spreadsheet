@@ -1,5 +1,7 @@
 """Synthetic Excel extension diagnostics, write guards and preset identity."""
 from io import BytesIO
+import base64
+import zlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -24,6 +26,25 @@ RULES = ('<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}">'
          '<x14:cfvo type="percent"><xm:f>67</xm:f></x14:cfvo></x14:iconSet>'
          '</x14:cfRule><xm:sqref>A1:A3</xm:sqref></x14:conditionalFormatting>'
          '</x14:conditionalFormattings></ext></extLst>')
+
+
+def geography():
+    def ring(start):
+        digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
+        result = '1,'
+        for x, y in [(start, 0), (100000, 0), (0, 100000), (-100000, 0), (0, -100000)]:
+            a, b = [2 * abs(n) - (n < 0) for n in (x, y)]
+            pair = (a+b)*(a+b+1)//2 + b
+            while pair >= 32:
+                result += digits[32 + pair % 32]
+                pair //= 32
+            result += digits[pair]
+        return result
+
+    data = ''.join(f'<geoData entityName="{name}"><geoPolygons><geoPolygon pcaRings="{ring(i * 100000)}"/>'
+                   '</geoPolygons></geoData>' for i, name in enumerate(['old', 'loss', 'gain']))
+    clear = f'<clear xmlns="{CX}"><geoDataEntityQueryResults>{data}</geoDataEntityQueryResults></clear>'
+    return base64.b64encode(zlib.compress(clear.encode(), wbits=-15)).decode()
 
 
 def fixture(path, content, chart=False):
@@ -67,6 +88,12 @@ def fixture(path, content, chart=False):
                 '</series>', '<layoutPr><subtotals><idx val="3"/></subtotals></layoutPr></series>').replace(
                 '<f>Sheet!$B$1:$B$3</f>', '<lvl ptCount="4"><pt idx="0">001</pt>'
                 '<pt idx="3">Net &quot;total&quot;</pt></lvl>')
+        if chart in ('regionMap', 'brokenMap'):
+            encoded = geography() if chart == 'regionMap' else 'broken'
+            parts['xl/charts/c.xml'] = parts['xl/charts/c.xml'].replace('waterfall', 'regionMap').replace(
+                'type="val"', 'type="colorVal"').replace('</series>',
+                f'<layoutPr><geography attribution="Fixture"><geoCache><binary>{encoded}</binary>'
+                '</geoCache></geography></layoutPr></series>')
         if chart in ('histogram', 'aggregate', 'invalid-bins'):
             layout = ('<aggregation/>' if chart == 'aggregate' else
                       '<binning intervalClosed="r" underflow="0" overflow="5"><binSize val="2"/></binning>')
@@ -121,7 +148,8 @@ if __name__ == '__main__':
         for kind, expected in [('cached', '={"001",#N/A,#N/A,"Net ""total"""}\n12 1 9 - -2 7'), ('funnel', '13 0 7 -3 2'),
                                ('boxWhisker', '16 0 7 -3 2'), ('treemap', '17 0 7 -3 2'),
                                ('sunburst', '18 0 7 -3 2'), ('histogram', '14 0 7 -3 2'),
-                               ('aggregate', '14 0 7 -3 2'), ('invalid-bins', '')]:
+                               ('aggregate', '14 0 7 -3 2'), ('invalid-bins', ''),
+                               ('regionMap', '19 0 7 -3 2'), ('brokenMap', '')]:
             fixture(path, '<drawing r:id="r1"/>', kind)
             check(['chart'])
             actual = subprocess.check_output([reader, path, '--plot-values'], text=True).strip()
