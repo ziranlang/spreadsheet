@@ -138,7 +138,7 @@ cases and documents on ZX, as native code and in Chromium and compares every res
 `/usr/bin/python3 tests/pivot_reference.py` uses LibreOffice Calc with Python UNO
 to create and refresh a synthetic XLSX pivot. It checks simultaneous row and
 column growth, subtotal conflicts, blocked edits and undo, then compares the
-full report after reopening ODS in Calc and Gnumeric in `ssconvert`.
+full report after both Calc and Gnumeric (`ssconvert`) reopen the same ODS file.
 `python3 tests/pivot_reopen.py --engine zx --engine native --engine web` runs the
 public editor API on the same synthetic pivot reports. See the [pivot benchmarks](tests/benchmarks/README.md)
 for timings and the command to reproduce them.
