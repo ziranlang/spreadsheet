@@ -1,6 +1,6 @@
 """Check local LibreOffice/core test workbooks without redistributing fixtures.
 
-Pass a directory holding the six chart2/qa/extras/data/xlsx and two
+Pass a directory holding the nine chart2/qa/extras/data/xlsx and two
 sc/qa/unit/data/xlsx files below. Read their worksheet values separately
 from the chart importer. No network access or installed Excel is needed.
 """
@@ -22,7 +22,9 @@ if __name__ == '__main__':
         return subprocess.check_output([reader, path, option], text=True).splitlines()
 
     for name, kind in [('waterfall', 12), ('waterfall2', 12), ('funnel1', 13),
-                       ('SimpleHistogram', 14), ('paretoLine', 15), ('boxWhisker', 16)]:
+                       ('SimpleHistogram', 14), ('paretoLine', 15), ('boxWhisker', 16),
+                       ('treemap', 17), ('sunburst', 18),
+                       ('tdf163727_histogram_underflow_overflow', 14)]:
         path = folder / (name + '.xlsx')
         sheet = load_workbook(path, read_only=True, data_only=True).active
         with ZipFile(path) as archive:
@@ -31,9 +33,15 @@ if __name__ == '__main__':
         for ref in names:
             if ref.get('name').startswith('_xlchart.'):
                 cells = sheet[ref.text.split('!')[1].replace('$', '')]
+                if kind in (17, 18) and len(cells[0]) > 1:
+                    labels = [cell.value or '' for row in cells for cell in row]
+                    assert lines(path, '--plot-labels') == labels, name
+                    continue
                 expected.append([kind, 0] + [cell.value for row in cells for cell in row])
         actual = [list(map(float, line.split())) for line in lines(path, '--plot-values')]
         assert actual and actual == expected, (name, actual, expected)
+        if name.startswith('tdf163727'):
+            assert lines(path, '--binning') == ['11 14 2 0 0']
         assert 'chart' in lines(path, '--omissions')
         sheet.parent.close()
     icons = folder / 'complex_icon_set.xlsx'
@@ -46,4 +54,4 @@ if __name__ == '__main__':
     assert len(results) == 20 and 'B6 ff0000ff 0.4 0' in results and 'B13 00ff00ff 0.5 1' in results
     for path in (icons, bars):
         assert 'conditionalFormatting' in lines(path, '--omissions')
-    print('Six independent ChartEx workbooks, 13 ratings and 20 data bars passed')
+    print('Nine independent ChartEx workbooks, 13 ratings and 20 data bars passed')

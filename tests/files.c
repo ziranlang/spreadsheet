@@ -244,6 +244,12 @@ static void show_omission(void *state, const char *name, size_t length) {
   fputc('\n', state);
 }
 
+static void plot_label(void *state, const FormulaValue *value, const char *text, size_t length) {
+  (void)state;
+  (void)value;
+  printf("%.*s\n", (int)length, text);
+}
+
 static void plot_value(void *state, const FormulaValue *value, const char *text, size_t length) {
   (void)state;
   (void)text;
@@ -273,7 +279,8 @@ int main(int count, char **args) {
     printf("refused: %s\n", problem);
     return count == 3 && !strcmp(args[2], "--refuse-gnumeric");
   }
-  if (count == 3 && !strcmp(args[2], "--plot-values")) {
+  if (count == 3 && (!strcmp(args[2], "--plot-values") || !strcmp(args[2], "--plot-labels") ||
+                     !strcmp(args[2], "--binning"))) {
     for (int at = 0; at < workbook_object_count(book, 0); at++) {
       WorkbookChart *chart = workbook_chart(book, workbook_object(book, 0, at));
       if (!chart) continue;
@@ -281,6 +288,16 @@ int main(int count, char **args) {
         WorkbookPlot *plot = chart->plots + p;
         for (int i = 0; i < plot->count; i++) {
           WorkbookSeries *row = plot->series + i;
+          if (!strcmp(args[2], "--plot-labels")) {
+            if (row->labels) workbook_chart_values(book, 0, row->labels, plot_label, NULL);
+            continue;
+          }
+          if (!strcmp(args[2], "--binning")) {
+            if (plot->has_underflow) printf("%g ", plot->underflow);
+            if (plot->has_overflow) printf("%g ", plot->overflow);
+            printf("%g %d %d\n", plot->bin_width, plot->bin_count, plot->aggregate);
+            continue;
+          }
           if (row->point_count && plot->kind == CHART_WATERFALL && row->labels) {
             printf("%s\n", row->labels);
           }

@@ -641,9 +641,25 @@ static bool extended_series(Input *in, ChartData *data, int count) {
       row->show_values |= xml_true(xml_get(xml, XML_NONE, "value"), false);
     } else if (xml_is(xml, CHART_EX, "statistics")) {
       plot->inclusive_quartiles = same_text(xml_get(xml, XML_NONE, "quartileMethod"), "inclusive");
+    } else if (xml_is(xml, CHART_EX, "aggregation")) {
+      if (kind != CHART_HISTOGRAM || binning) return false;
+      plot->aggregate = true;
     } else if (xml_is(xml, CHART_EX, "binning")) {
+      if (kind != CHART_HISTOGRAM || plot->aggregate || binning) return false;
       binning = true;
-      if (xml_get(xml, XML_NONE, "underflow") || xml_get(xml, XML_NONE, "overflow")) return false;
+      const char *low = xml_get(xml, XML_NONE, "underflow");
+      const char *high = xml_get(xml, XML_NONE, "overflow");
+      if (low && !same_text(low, "auto")) {
+        plot->underflow = xml_number(low, NAN);
+        if (!isfinite(plot->underflow)) return false;
+        plot->has_underflow = true;
+      }
+      if (high && !same_text(high, "auto")) {
+        plot->overflow = xml_number(high, NAN);
+        if (!isfinite(plot->overflow)) return false;
+        plot->has_overflow = true;
+      }
+      if (plot->has_underflow && plot->has_overflow && plot->underflow >= plot->overflow) return false;
       plot->left_closed = same_text(xml_get(xml, XML_NONE, "intervalClosed"), "l");
     } else if (xml_is(xml, CHART_EX, "binSize")) {
       plot->bin_width = xml_number(value_of(in), 0);
@@ -654,7 +670,7 @@ static bool extended_series(Input *in, ChartData *data, int count) {
       plot->bin_count = (int32_t)n;
     }
   }
-  return row->values && (kind != CHART_HISTOGRAM || binning);
+  return row->values && (kind != CHART_HISTOGRAM || binning || (plot->aggregate && row->labels));
 }
 
 static bool read_extended_chart(Input *in) {
@@ -673,7 +689,7 @@ static bool read_extended_chart(Input *in) {
       int parent = xml->depth;
       while (xml_child(xml, parent)) {
         const char *type = xml_get(xml, XML_NONE, "type");
-        if (same_text(type, "val") && !entry->values) entry->values = dimension_formula(in);
+        if ((same_text(type, "val") || same_text(type, "size")) && !entry->values) entry->values = dimension_formula(in);
         else if (same_text(type, "cat") && !entry->labels) entry->labels = dimension_formula(in);
         else return false;
       }

@@ -852,6 +852,9 @@ static zx_value chart_plot(Workbook *book, int32_t sheet, const WorkbookPlot *pl
   put(item, "hole", zxv_number(plot->hole));
   put(item, "angle", zxv_number(plot->angle));
   if (plot->kind == CHART_HISTOGRAM || plot->kind == CHART_PARETO) {
+    if (plot->has_underflow) put(item, "underflow", zxv_number(plot->underflow));
+    if (plot->has_overflow) put(item, "overflow", zxv_number(plot->overflow));
+    if (plot->aggregate) put(item, "aggregate", zxv_boolean(true));
     put(item, "binWidth", zxv_number(plot->bin_width));
     put(item, "binCount", zxv_number(plot->bin_count));
     put(item, "leftClosed", zxv_boolean(plot->left_closed));
@@ -1391,7 +1394,8 @@ static void zx_module_init(void) {
       "(number "
       "| null)[]; line: boolean; markers: boolean; smooth: boolean; width: number; "
       "showValues: boolean; trend: string; }\n"
-      "export interface ChartPlot { binWidth?: number; binCount?: number; leftClosed?: boolean; "
+      "export interface ChartPlot { underflow?: number; overflow?: number; aggregate?: boolean; "
+      "binWidth?: number; binCount?: number; leftClosed?: boolean; "
       "inclusiveQuartiles?: boolean; kind: string; grouping: string; second: boolean; "
       "varied: boolean; filled: boolean; gap: number; overlap: number; hole: number; "
       "angle: number; series: ChartSeries[]; }\n"

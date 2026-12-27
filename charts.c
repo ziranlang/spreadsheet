@@ -331,6 +331,9 @@ static void put_plot(XmlText *out, const WorkbookChart *chart, const WorkbookPlo
     put_flag(out, "ziran-filled", plot->filled);
   }
   if (kind == CHART_HISTOGRAM || kind == CHART_PARETO) {
+    if (plot->has_underflow) put_amount(out, "underflow", plot->underflow);
+    if (plot->has_overflow) put_amount(out, "overflow", plot->overflow);
+    if (plot->aggregate) put_flag(out, "aggregate", true);
     put_amount(out, "bin-width", plot->bin_width);
     put_amount(out, "bin-count", plot->bin_count);
     put_flag(out, "left-closed", plot->left_closed);
@@ -529,6 +532,14 @@ static void read_property(Input *in, const char *role, const char *name,
     } else if (!strcmp(name, "ziran-filled") &&
                (plot->kind == CHART_SURFACE || plot->kind == CHART_SURFACE_3D)) {
       plot->filled = yes;
+    } else if (!strcmp(name, "underflow")) {
+      plot->has_underflow = true;
+      plot->underflow = number;
+    } else if (!strcmp(name, "overflow")) {
+      plot->has_overflow = true;
+      plot->overflow = number;
+    } else if (!strcmp(name, "aggregate")) {
+      plot->aggregate = yes;
     } else if (!strcmp(name, "bin-width")) {
       plot->bin_width = number;
     } else if (!strcmp(name, "bin-count") && number > 0 && number <= CHART_VALUES) {

@@ -306,7 +306,8 @@ typedef struct {
   /* The hole of a ring from 0 to 1 and where a pie starts, in degrees from the top. */
   double hole, angle;
   /* ChartEx histogram boundaries, zero selects automatic binning. */
-  double bin_width;
+  double bin_width, underflow, overflow;
+  bool has_underflow, has_overflow, aggregate;
   int32_t bin_count;
   bool left_closed, inclusive_quartiles;
   WorkbookSeries *series;

@@ -67,6 +67,16 @@ def fixture(path, content, chart=False):
                 '</series>', '<layoutPr><subtotals><idx val="3"/></subtotals></layoutPr></series>').replace(
                 '<f>Sheet!$B$1:$B$3</f>', '<lvl ptCount="4"><pt idx="0">001</pt>'
                 '<pt idx="3">Net &quot;total&quot;</pt></lvl>')
+        if chart in ('histogram', 'aggregate', 'invalid-bins'):
+            layout = ('<aggregation/>' if chart == 'aggregate' else
+                      '<binning intervalClosed="r" underflow="0" overflow="5"><binSize val="2"/></binning>')
+            if chart == 'invalid-bins':
+                layout = layout.replace('overflow="5"', 'overflow="-1"')
+            parts['xl/charts/c.xml'] = parts['xl/charts/c.xml'].replace('waterfall', 'clusteredColumn').replace(
+                '</series>', f'<layoutPr>{layout}</layoutPr></series>')
+        if chart in ('treemap', 'sunburst'):
+            parts['xl/charts/c.xml'] = parts['xl/charts/c.xml'].replace('type="val"', 'type="size"').replace(
+                '$B$1:$B$3', '$B$1:$C$3')
         if chart in ('funnel', 'treemap', 'sunburst', 'boxWhisker'):
             parts['xl/charts/c.xml'] = parts['xl/charts/c.xml'].replace('waterfall', chart)
         parts['[Content_Types].xml'] = parts['[Content_Types].xml'].replace(b'</Types>',
@@ -110,7 +120,8 @@ if __name__ == '__main__':
         subprocess.run([reader, path, '--waterfall'], check=True)
         for kind, expected in [('cached', '={"001",#N/A,#N/A,"Net ""total"""}\n12 1 9 - -2 7'), ('funnel', '13 0 7 -3 2'),
                                ('boxWhisker', '16 0 7 -3 2'), ('treemap', '17 0 7 -3 2'),
-                               ('sunburst', '18 0 7 -3 2')]:
+                               ('sunburst', '18 0 7 -3 2'), ('histogram', '14 0 7 -3 2'),
+                               ('aggregate', '14 0 7 -3 2'), ('invalid-bins', '')]:
             fixture(path, '<drawing r:id="r1"/>', kind)
             check(['chart'])
             actual = subprocess.check_output([reader, path, '--plot-values'], text=True).strip()

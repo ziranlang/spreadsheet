@@ -220,6 +220,9 @@ export interface ChartAxis {
 }
 
 export interface ChartPlot {
+  underflow?: number;
+  overflow?: number;
+  aggregate?: boolean;
   binWidth?: number;
   binCount?: number;
   leftClosed?: boolean;
