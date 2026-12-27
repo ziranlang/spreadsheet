@@ -1,0 +1,27 @@
+import { createWorkbook } from "ziran/spreadsheet/workbook";
+
+const book = createWorkbook()!;
+book.setCell(0, 1000000, 16383, "7");
+book.formatRange(0, 5, 2, 7, 4, 522);
+book.formatRange(0, 1, 0, 1, 2, 513);
+book.setRowsHidden(0, 12, 33, true);
+book.setColumnWidth(0, 2, 4, 120);
+const layout = book.sheetLayout(0, 5);
+if (
+  !layout ||
+  layout.cells.length !== 1 ||
+  layout.cells[0].row !== 1000000 ||
+  layout.cells[0].column !== 16383 ||
+  layout.styles[0].startRow !== 5 ||
+  layout.styles[0].endCol !== 4 ||
+  layout.merges[0].endCol !== 2 ||
+  !layout.rows[0].hidden ||
+  layout.rows[0].last !== 33 ||
+  layout.columns[0].points !== 90 ||
+  book.sheetLayout(0, 4) !== null ||
+  book.sheetLayout(1, 5) !== null
+) {
+  throw new Error("Incomplete sparse layout or missing limit");
+}
+book.free();
+console.log("Sparse layout passed");

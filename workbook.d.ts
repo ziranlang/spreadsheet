@@ -4,6 +4,7 @@ export interface Workbook {
   revision: () => number;
   importOmissions: () => string[];
   unsupportedFunctions: () => string[];
+  sheetLayout: (arg0: number, arg1: number) => SheetLayout | null;
   sheetCount: () => number;
   sheetName: (arg0: number) => string;
   sheetVisible: (arg0: number) => boolean;
@@ -91,6 +92,29 @@ export interface Workbook {
   fileBytes: (arg0: string) => Uint8Array | null;
   chartCount: (arg0: number) => number;
   chart: (arg0: number, arg1: number) => SheetChart | null;
+}
+
+export interface SheetLayout {
+  id: number;
+  cells: CellPosition[];
+  styles: MergeRange[];
+  merges: MergeRange[];
+  rows: AxisSpan[];
+  columns: AxisSpan[];
+  defaultWidth: number;
+  defaultHeight: number;
+}
+
+export interface CellPosition {
+  row: number;
+  column: number;
+}
+
+export interface AxisSpan {
+  first: number;
+  last: number;
+  points: number;
+  hidden: boolean;
 }
 
 export interface TabColor {

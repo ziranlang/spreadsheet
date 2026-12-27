@@ -1,4 +1,4 @@
-#include "workbook.h"
+#include "files.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -234,6 +234,81 @@ static zx_value cell_count(zx_value self, zx_value arguments) {
   return zxv_number(workbook_cell_count(book_of(self)));
 }
 
+/* Sparse interchange. Reuse the document writer's iterators, including runs
+ * covering blank cells. The limit counts records, never the enclosing rectangle. */
+typedef struct {
+  zx_value styles;
+  int32_t remaining;
+} Layout;
+
+static zx_value area_record(const WorkbookArea *area) {
+  return zxv_record("startRow", zxv_number(area->top), "startCol",
+                    zxv_number(area->left), "endRow", zxv_number(area->bottom),
+                    "endCol", zxv_number(area->right));
+}
+
+static void layout_style(void *state, const WorkbookArea *area,
+                         const WorkbookLook *look) {
+  Layout *layout = state;
+  (void)look;
+  if (layout->remaining > 0) {
+    zxv_append(layout->styles, area_record(area));
+    layout->remaining--;
+  } else {
+    layout->remaining = -1;
+  }
+}
+
+static zx_value axis_layout(const Sizes *sizes) {
+  zx_value list = zxv_array();
+  for (int32_t i = 0; sizes && i < sizes->count; i++) {
+    const Size *size = &sizes->items[i];
+    zxv_append(list,
+               zxv_record("first", zxv_number(size->first), "last",
+                          zxv_number(size->last), "points", zxv_number(size->points),
+                          "hidden", zxv_boolean(size->hidden)));
+  }
+  return list;
+}
+
+static zx_value sheet_layout(zx_value self, zx_value arguments) {
+  Workbook *book = book_of(self);
+  int32_t at = integer(arguments, 0), limit = integer(arguments, 1);
+  if (at < 0 || at >= book->sheet_count || limit < 0) {
+    return zxv_null();
+  }
+  Sheet *sheet = book->sheets[at];
+  int64_t needed = sheet->cells.count;
+  needed += sheet->rows ? sheet->rows->count : 0;
+  needed += sheet->columns ? sheet->columns->count : 0;
+  needed += sheet->merges ? sheet->merges->count : 0;
+  if (needed > limit) {
+    return zxv_null();
+  }
+  Layout layout = {zxv_array(), limit - (int32_t)needed};
+  if (!look_regions(book, sheet->looks, WORKBOOK_ROWS, layout_style, &layout) ||
+      layout.remaining < 0) {
+    return zxv_null();
+  }
+  zx_value cells = zxv_array(), merges = zxv_array();
+  Cursor cursor = workbook_cursor(&sheet->cells, NULL);
+  while (workbook_next(&cursor)) {
+    zxv_append(cells, zxv_record("row", zxv_number(cursor.row), "column",
+                                 zxv_number(cursor.column)));
+  }
+  for (int32_t i = 0; sheet->merges && i < sheet->merges->count; i++) {
+    zxv_append(merges, area_record(&sheet->merges->items[i]));
+  }
+  zx_value result =
+      zxv_record("cells", cells, "merges", merges, "styles", layout.styles);
+  zxv_set(result, zxv_string("id"), zxv_number(sheet->id));
+  zxv_set(result, zxv_string("rows"), axis_layout(sheet->rows));
+  zxv_set(result, zxv_string("columns"), axis_layout(sheet->columns));
+  zxv_set(result, zxv_string("defaultWidth"), zxv_number(sheet->column_size));
+  zxv_set(result, zxv_string("defaultHeight"), zxv_number(sheet->row_size));
+  return result;
+}
+
 static zx_value cell_text(zx_value self, zx_value arguments) {
   size_t length;
   const char *text =
@@ -419,7 +494,10 @@ static zx_value cell_style(zx_value self, zx_value arguments) {
   const WorkbookLook *look = workbook_look(book, sheet, row, column);
   zx_value style = zxv_object();
   WorkbookVisual v = workbook_visual(book, sheet, row, column);
-  zxv_set(style, zxv_string("bgRgba"), zxv_number(v.fill ? v.fill : look->has_fill ? look->fill : 0));
+  zxv_set(style, zxv_string("bgRgba"),
+          zxv_number(v.fill           ? v.fill
+                     : look->has_fill ? look->fill
+                                      : 0));
   zxv_set(style, zxv_string("dataBarRgba"), zxv_number(v.bar_color));
   zxv_set(style, zxv_string("dataBarStart"), zxv_number(v.bar_start));
   zxv_set(style, zxv_string("dataBarEnd"), zxv_number(v.bar_end));
@@ -653,10 +731,9 @@ static zx_value chart_series(Workbook *book, int32_t sheet,
 }
 
 static zx_value chart_plot(Workbook *book, int32_t sheet, const WorkbookPlot *plot) {
-  static const char *const kinds[CHART_KINDS] = {"columns", "bars",    "lines",
-                                                 "areas",   "pie",     "ring",
-                                                 "scatter", "bubbles", "radar",
-                                                 "stock", "surface", "surface3d"};
+  static const char *const kinds[CHART_KINDS] = {
+      "columns", "bars",    "lines", "areas", "pie",     "ring",
+      "scatter", "bubbles", "radar", "stock", "surface", "surface3d"};
   static const char *const groupings[] = {"", "stacked", "percent"};
   zx_value item = zxv_object(), list = zxv_array();
   for (int32_t at = 0; at < plot->count; at++) {
@@ -1007,7 +1084,11 @@ static zx_value file_bytes(zx_value self, zx_value arguments) {
     bytes = (unsigned char *)zxv_utf8(zxv_concat(text, zxv_string("\n")));
     length = bytes ? strlen((char *)bytes) : 0;
   } else {
-    bytes = workbook_save(book, excel ? WORKBOOK_XLSX : ods ? WORKBOOK_ODS : WORKBOOK_GNUMERIC, &length);
+    bytes = workbook_save(book,
+                          excel ? WORKBOOK_XLSX
+                          : ods ? WORKBOOK_ODS
+                                : WORKBOOK_GNUMERIC,
+                          &length);
   }
   if (!bytes) {
     return zxv_null();
@@ -1061,6 +1142,7 @@ static zx_value document(Workbook *book) {
   method(object, "sheetTabColor", zxv_bind(sheet_tab_color, self));
   method(object, "rows", zxv_bind(rows, self));
   method(object, "columns", zxv_bind(columns, self));
+  method(object, "sheetLayout", zxv_bind(sheet_layout, self));
   method(object, "cellCount", zxv_bind(cell_count, self));
   method(object, "cellText", zxv_bind(cell_text, self));
   method(object, "cellDisplay", zxv_bind(cell_display, self));
@@ -1106,9 +1188,18 @@ static zx_value create_workbook(void) {
 
 static void zx_module_init(void) {
   zxv_type_source(
+      "export interface AxisSpan { first: number; last: number; points: number; "
+      "hidden: boolean; }\n"
+      "export interface CellPosition { row: number; column: number; }\n"
+      "export interface SheetLayout { id: number; cells: CellPosition[]; styles: "
+      "MergeRange[]; merges: MergeRange[]; "
+      "rows: AxisSpan[]; columns: AxisSpan[]; defaultWidth: number; defaultHeight: "
+      "number; }\n"
       "export interface MergeRange { startRow: number; startCol: number; endRow: "
       "number; endCol: number; }\n"
-      "export interface CellStyle { dataBarRgba: number; dataBarStart: number; dataBarEnd: number; iconSet: string; iconIndex: number; hideValue: boolean; bgRgba: number; fgRgba: number; hasBg: boolean; "
+      "export interface CellStyle { dataBarRgba: number; dataBarStart: number; "
+      "dataBarEnd: number; iconSet: string; iconIndex: number; hideValue: boolean; "
+      "bgRgba: number; fgRgba: number; hasBg: boolean; "
       "hasFg: boolean; bold: boolean; italic: boolean; underline: boolean; strike: "
       "boolean; alignH: number; alignV: number; indent: number; script: number; wrap: "
       "boolean; fontSize: number; fontName: string; format: string; borderTopRgba: "
@@ -1129,6 +1220,7 @@ static void zx_module_init(void) {
       "export interface Workbook { free: () => void; revision: () => number; "
       "importOmissions: () => string[]; "
       "unsupportedFunctions: () => string[]; "
+      "sheetLayout: (sheet: number, limit: number) => SheetLayout | null; "
       "sheetCount: () => number; sheetName: (sheet: number) => string; sheetVisible: "
       "(sheet: number) => boolean; setSheetVisible: (sheet: number, visible: boolean) "
       "=> boolean; addSheet: (name: string) => boolean; renameSheet: (sheet: number, "
