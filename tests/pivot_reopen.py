@@ -79,6 +79,20 @@ function verify(bytes: Uint8Array, results: string[], grouped: boolean, warning:
     check("saved lookup", book.cellValue(0, grouped ? 5 : 4, 15), warning ? 20 : amount);
     check("isolation", book.cellValue(0, grouped ? 1 : 5, 15), grouped ? 3 : 1000);
     check("saved warnings", book.importOmissions().join(","), warning);
+    const excel = book.fileBytes("edited.xlsx");
+    if (warning || grouped) {
+      check("unsafe conversion", !!excel, false);
+    } else {
+      check("Excel conversion", !!excel, true);
+      const copy = openWorkbook(excel!, "edited.xlsx");
+      check("Excel omissions", copy.importOmissions().join(","), "");
+      check("Excel total", copy.cellValue(0, 0, 15), expected + amount - 20);
+      check("Excel refresh", copy.setCell(0, 2, source, "21"), true);
+      check("Excel detail", copy.cellValue(0, 4, 15), 21);
+      check("Excel updated total", copy.cellValue(0, 0, 15), expected + 1);
+      check("Excel resave", !!copy.fileBytes("edited.xlsx"), true);
+      copy.free();
+    }
   }
   book.free();
 }
