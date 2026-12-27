@@ -175,9 +175,11 @@ def compare(name: str, wanted: list[str], lines: list[str], allowed: int) -> boo
     near = steps.count(1) + steps.count(2)
     wrong = [at for at, count in enumerate(steps) if count > allowed]
     print(
-        f"{name}: {len(wanted) - len(wrong)} of {len(wanted)} results are the same"
+        f"{name}: {len(steps) - len(wrong)} of {len(wanted)} results are the same"
         + (f", {near} of them but for the last bit" if near else "")
     )
+    if len(wanted) != len(lines):
+        print(f"  received {len(lines)} results, expected {len(wanted)}")
     for at in wrong[:12]:
         print(f"  {at}: {wanted[at][:80]}, not {lines[at][:80]}")
     return not wrong and len(wanted) == len(lines)
@@ -190,7 +192,7 @@ def main() -> int:
         wanted += command(tool, cases).split("\n")[:-1]
     wanted += command(tool, "/dev/null", *run.DOCUMENTS).split("\n")[:-1]
     names = ("values", "workbook")
-    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(run.jobs(3)) as pool:
         list(pool.map(build, names, (values(), interface())))
         jobs = {
             (engine, name): pool.submit(on, engine, name)

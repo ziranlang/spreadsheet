@@ -2,6 +2,7 @@
 """Builds the document engine with the system compiler and runs its C tests.
 
 Address and undefined-behaviour checks are on. Name tests to run only those.
+Use ZIRAN_BUILD_JOBS=1 to serialize compiles, sanitizer cases and engine checks.
 """
 import concurrent.futures
 import os
@@ -34,8 +35,12 @@ FLAGS = (
 ).split()
 
 
+def jobs(default: int) -> int:
+    return max(1, min(default, int(os.environ.get("ZIRAN_BUILD_JOBS", default))))
+
+
 def build(programs: list[pathlib.Path]) -> list[pathlib.Path]:
-    """Compiles what changed, four files at a time."""
+    """Compiles what changed, up to four files at a time."""
     BUILD.mkdir(parents=True, exist_ok=True)
     compiler = os.environ.get("CC", "cc")
     headers = [
@@ -55,7 +60,7 @@ def build(programs: list[pathlib.Path]) -> list[pathlib.Path]:
             )
         return str(output)
 
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+    with concurrent.futures.ThreadPoolExecutor(jobs(4)) as pool:
         objects = list(pool.map(compile_one, SOURCES))
         mains = list(pool.map(compile_one, programs))
     for program, main in zip(programs, mains):
@@ -140,7 +145,7 @@ def main() -> int:
     build([HERE / f"{name}.c" for name in sorted(tools)])
     failed = 0
     for name in names:
-        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        with concurrent.futures.ThreadPoolExecutor(jobs(4)) as pool:
             results = list(pool.map(run, programs(name)))
         bad = [text for good, text in results if not good]
         failed += len(bad)
