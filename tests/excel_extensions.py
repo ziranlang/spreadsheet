@@ -77,6 +77,14 @@ def fixture(path, content, chart=False):
             out.writestr(name, data)
 
 
+def custom_rules():
+    icons = ('<x14:cfIcon iconSet="3Triangles" iconId="0"/>'
+             '<x14:cfIcon iconSet="NoIcons" iconId="0"/>'
+             '<x14:cfIcon iconSet="5Boxes" iconId="4"/>')
+    return RULES.replace('iconSet="3Stars"', 'custom="1" reverse="1" showValue="0"').replace(
+        '</x14:iconSet>', icons + '</x14:iconSet>')
+
+
 def wrapped_rules():
     out = BytesIO()
     fixture(out, '<mc:AlternateContent><mc:Choice Requires="x14">' + RULES +
@@ -123,6 +131,18 @@ if __name__ == '__main__':
             actual = subprocess.check_output([reader, path, '--ratings'], text=True).splitlines()
             assert actual == [f'{icon} {n} 1 {color}' for n, color in zip(indexes,
                               ['0000ffff', 'ff0000ff', '800080ff'])], actual
+        fixture(path, custom_rules())
+        check(['conditionalFormatting'])
+        ratings = ['5Boxes 4 1 00000000', '3Triangles 0 1 00000000', '- 0 1 00000000']
+        subprocess.run([reader, path, saved, 'ods'], check=True, stdout=subprocess.DEVNULL)
+        for source in (path, saved):
+            actual = subprocess.check_output([reader, source, '--ratings'], text=True).splitlines()
+            assert actual == ratings, (source, actual)
+        for invalid in [custom_rules().replace('iconId="4"', 'iconId="5"'),
+                        custom_rules().replace('<x14:cfIcon iconSet="NoIcons" iconId="0"/>', '')]:
+            fixture(path, invalid)
+            check(['conditionalFormatting'])
+            assert not subprocess.check_output([reader, path, '--visuals'])
         bar = ('<conditionalFormatting sqref="A1:A3"><cfRule type="dataBar" priority="1">'
                '<dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF0000FF"/></dataBar>'
                '<extLst><ext><x14:id>bar</x14:id></ext></extLst></cfRule></conditionalFormatting>'

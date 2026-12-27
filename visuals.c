@@ -22,6 +22,14 @@ const char *xlsx_icon_set(const char *set) {
   return NULL;
 }
 
+static const char *extended_set(const char *set) {
+  static const char *const extra[] = {"3Stars", "3Triangles", "5Boxes", "NoIcons"};
+  for (int i = 0; i < 4; i++) {
+    if (same_text(set, extra[i])) return extra[i];
+  }
+  return xlsx_icon_set(set);
+}
+
 typedef struct Visual Visual;
 
 struct Visual {
@@ -33,6 +41,8 @@ struct Visual {
   double value[5], min_length, max_length;
   bool inclusive[5], reverse, hide;
   const char *set, *extension_id;
+  const char *icons[5];
+  int icon_ids[5];
   bool auto_low, auto_high, middle, rtl;
   uint32_t negative;
   uint32_t colors[3];
@@ -155,7 +165,8 @@ static bool attach_visual(Loader *loader, Sheet *sheet, const char *areas, const
 
 static bool read_visual(Loader *loader, XmlReader *xml, Package *package, XlsxLooks *looks,
                         Visual *v, int space, int kind, int64_t priority) {
-  int depth = xml->depth, colors = 0;
+  int depth = xml->depth, colors = 0, icons = 0;
+  bool custom = false;
   v->kind = kind;
   v->priority = priority;
   v->hide = !xml_true(attr_visual(xml, "showValue"), !v->hide);
@@ -179,20 +190,13 @@ static bool read_visual(Loader *loader, XmlReader *xml, Package *package, XlsxLo
     if (!set) {
       set = "3TrafficLights1";
     }
-    if (space == X14 && xml_true(attr_visual(xml, "custom"), false)) return false;
-    v->set = xlsx_icon_set(set);
-    if (space != MAIN) {
-      static const char *const extended[] = {"3Stars", "3Triangles", "5Boxes"};
-      for (int i = 0; i < 3; i++) {
-        if (!strcmp(set, extended[i])) v->set = extended[i];
-      }
-    }
-    if (!v->set) {
-      return false;
-    }
+    custom = space != MAIN && xml_true(attr_visual(xml, "custom"), false);
+    v->set = space == MAIN ? xlsx_icon_set(set) : extended_set(set);
+    if (!v->set || same_text(v->set, "NoIcons")) return false;
+    if (custom) v->reverse = false;
   }
   while (xml_child(xml, depth)) {
-    if (xml_is(xml, space, "cfvo") && v->count < 5) {
+    if (xml_is(xml, space, "cfvo") && !icons && v->count < 5) {
       int i = v->count++, t = 0;
       const char *type = attr_visual(xml, "type");
       if (space == X14 && kind == BAR && same_text(type, "autoMin")) {
@@ -251,6 +255,12 @@ static bool read_visual(Loader *loader, XmlReader *xml, Package *package, XlsxLo
         return false;
       }
       v->value[i] = x;
+    } else if (custom && icons < 5 && xml_is(xml, space, "cfIcon")) {
+      const char *set = extended_set(attr_visual(xml, "iconSet"));
+      int64_t id = xml_integer(attr_visual(xml, "iconId"), -1);
+      if (!set || id < 0 || id >= (same_text(set, "NoIcons") ? 1 : set[0] - '0')) return false;
+      v->icons[icons] = set;
+      v->icon_ids[icons++] = (int)id;
     } else if (space == X14 && kind == BAR && xml_is(xml, space, "negativeFillColor")) {
       v->negative = xlsx_color(package, looks, 0);
     } else if (space == X14 && kind == BAR && xml_is(xml, space, "axisColor")) {
@@ -268,6 +278,7 @@ static bool read_visual(Loader *loader, XmlReader *xml, Package *package, XlsxLo
     }
   }
   if (kind == BAR && !colors && v->colors[0]) colors = 1;
+  if (custom) return v->count >= 3 && icons == v->count;
   if (kind == ICON  ? (colors || v->count != v->set[0] - '0')
       : kind == BAR ? (colors != 1 || v->count != 2)
                     : (colors < 2 || colors != v->count)) {
@@ -405,6 +416,7 @@ void put_visuals(XmlText *out, const Sheet *sheet) {
     }
     if (v->set) {
       xml_put_attribute(out, "iconSet", v->set);
+      if (v->icons[0]) xml_put_attribute(out, "custom", "1");
     }
     if (v->kind == BAR) {
       if (v->negative) xml_put_integer(out, "negativeRgba", v->negative);
@@ -427,6 +439,12 @@ void put_visuals(XmlText *out, const Sheet *sheet) {
       if (!v->inclusive[i]) {
         xml_put_attribute(out, "gte", "0");
       }
+      xml_put(out, "/>");
+    }
+    for (int i = 0; i < v->count && v->icons[i]; i++) {
+      xml_put(out, "<zv:cfIcon");
+      xml_put_attribute(out, "iconSet", v->icons[i]);
+      xml_put_integer(out, "iconId", v->icon_ids[i]);
       xml_put(out, "/>");
     }
     for (int i = 0; i < 3 && v->colors[i]; i++) {
@@ -605,8 +623,13 @@ WorkbookVisual workbook_visual(Workbook *book, int32_t sheet, int32_t row,
              (x > t[i + 1] || (v->inclusive[i + 1] && x == t[i + 1]))) {
         i++;
       }
-      result.icon_set = v->set;
-      result.icon = v->reverse ? v->count - 1 - i : i;
+      if (v->icons[i]) {
+        if (!same_text(v->icons[i], "NoIcons")) result.icon_set = v->icons[i];
+        result.icon = v->icon_ids[i];
+      } else {
+        result.icon_set = v->set;
+        result.icon = v->reverse ? v->count - 1 - i : i;
+      }
       result.hide_value |= v->hide;
     }
     if (v->kind == BAR && !result.bar_color) {
