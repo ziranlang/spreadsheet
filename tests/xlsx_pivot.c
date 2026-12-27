@@ -22,7 +22,9 @@ int main(int argc, char **argv) {
     assert(total.kind == FORMULA_NUMBER && total.as.number == expected);
     assert(workbook_value(book, source, 1, 19).as.number == expected - 90);
   } else {
-    assert(workbook_set_cell(book, source, 1, 19, argv[4], strlen(argv[4])));
+    if (expected) {
+      assert(workbook_set_cell(book, source, 1, 19, argv[4], strlen(argv[4])));
+    }
     if (!strcmp(mode, "swap")) {
       assert(workbook_set_cell(book, source, 1, 17, "South", 5));
       assert(workbook_set_cell(book, source, 3, 17, "North", 5));
@@ -33,11 +35,17 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "label")) {
       assert(workbook_set_cell(book, 0, 1, 0, "Other", 5));
     }
+    if (!strcmp(mode, "formula")) {
+      assert(workbook_set_cell(book, source, 1, 19, "=4+5", 4));
+    }
     if (!strcmp(mode, "grow")) {
       assert(workbook_set_cell(book, source, 1, 17, "West", 4));
     }
-    bytes = workbook_save(book, WORKBOOK_XLSX, &n);
-    if (!strcmp(mode, "save") || !strcmp(mode, "swap")) {
+    WorkbookFormat format = !strcmp(mode, "gnumeric") ? WORKBOOK_GNUMERIC
+                            : !strcmp(mode, "ods")    ? WORKBOOK_ODS
+                                                      : WORKBOOK_XLSX;
+    bytes = workbook_save(book, format, &n);
+    if (format != WORKBOOK_XLSX || !strcmp(mode, "save") || !strcmp(mode, "swap")) {
       assert(bytes && n);
       file = fopen(argv[2], "wb");
       assert(file && fwrite(bytes, 1, n, file) == n && !fclose(file));

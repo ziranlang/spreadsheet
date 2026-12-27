@@ -124,7 +124,7 @@ typedef struct Pivot {
   List fields, measures, filters;
   Axis rows, columns;
   const char *definition, *cache, *records, *records_id;
-  const char *cache_path, *records_path;
+  const char *name, *cache_path, *records_path;
   int64_t cache_id, record_count;
   bool partial, moved;
 } Pivot;

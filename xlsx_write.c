@@ -89,13 +89,61 @@ static void write_cell(Workbook *book, XmlText *out, const Cursor *at,
   xml_put(out, "</c>");
 }
 
-static bool worksheet(Workbook *book, Sheet *sheet, XmlText *out) {
-  if (sheet->objects || sheet->pivots || sheet->tables || sheet->visuals ||
+/* Only the defaults emitted by the native Gnumeric and ODS writers can be
+ * elided during conversion. Unknown printing, view or style data still blocks it. */
+static bool default_view(const Sheet *sheet) {
+  const char *layout = "<gnm:SheetLayout TopLeft=\"A1\"/>";
+  const char *selection =
+      "<gnm:Selections CursorCol=\"0\" CursorRow=\"0\"><gnm:Selection startCol=\"0\" "
+      "startRow=\"0\" endCol=\"0\" endRow=\"0\"/></gnm:Selections>";
+  const char *outline = " OutlineSymbolsBelow=\"1\" OutlineSymbolsRight=\"1\"";
+  const char *attrs = sheet->attributes;
+  if (attrs && !strncmp(attrs, outline, strlen(outline))) {
+    attrs += strlen(outline);
+  }
+  if (attrs && *attrs &&
+      strcmp(attrs, " DisplayFormulas=\"0\" HideZero=\"0\" HideGrid=\"0\" "
+                    "HideColHeader=\"0\" HideRowHeader=\"0\" DisplayOutlines=\"1\"")) {
+    return false;
+  }
+  if (sheet->after) {
+    if (strncmp(sheet->after, layout, strlen(layout))) {
+      return false;
+    }
+    const char *tail = sheet->after + strlen(layout);
+    if (*tail && strcmp(tail, selection)) {
+      return false;
+    }
+  }
+  if (sheet->before) {
+    Printing defaults;
+    printing_start(&defaults);
+    defaults.no_notes = true;
+    for (int i = 0; i < 2; i++) {
+      XmlText text = {0};
+      defaults.paper = i ? "iso_a4" : NULL;
+      gnumeric_put_printing(&text, &defaults);
+      bool match = !text.failed && text.text && !strcmp(text.text, sheet->before);
+      xml_free(&text);
+      if (match) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return true;
+}
+
+static bool worksheet(Workbook *book, Sheet *sheet, XmlText *out, bool converting) {
+  if (sheet->objects || sheet->incomplete_pivots || sheet->tables || sheet->visuals ||
       sheet->filtered || sheet->looks || sheet->columns || sheet->rows ||
-      sheet->tab_color || sheet->tab_text || sheet->row_size ||
-      (sheet->column_size && sheet->column_size != 48) || sheet->zoom || sheet->after ||
-      (sheet->attributes && *sheet->attributes) ||
-      (sheet->before && !book->xlsx_source)) {
+      sheet->tab_color || sheet->tab_text ||
+      (sheet->column_size && sheet->column_size != 48) ||
+      (converting ? ((sheet->row_size && sheet->row_size != 16.5) ||
+                     (sheet->zoom && sheet->zoom != 1) || !default_view(sheet))
+                  : (sheet->pivots || sheet->row_size || sheet->zoom || sheet->after ||
+                     (sheet->attributes && *sheet->attributes) ||
+                     (sheet->before && !book->xlsx_source)))) {
     return false;
   }
   xml_put(out, "<worksheet xmlns=\"" MAIN_NS "\"><sheetData>");
@@ -148,13 +196,27 @@ static void part(ZiranZipBuild *zip, const char *name, XmlText *xml) {
 }
 
 static unsigned char *edit_package(Workbook *book, size_t *length);
+static bool write_pivots(Workbook *book, ZiranZipBuild *zip, XmlText *types,
+                         XmlText *sheets, XmlText *links, size_t total);
 
 unsigned char *workbook_write_xlsx(Workbook *book, size_t *length) {
   if (book->xlsx_baseline) {
     return edit_package(book, length);
   }
-  if (book->xlsx_blocked || book->xlsx_omissions || book->names || book->before ||
-      book->after || book->sheet_count < 1 || book->sheet_count > 65531) {
+  bool converting = false;
+  for (int i = 0; i < book->sheet_count; i++) {
+    converting |= !book->xlsx_source && book->sheets[i]->pivots != NULL;
+  }
+  if (book->xlsx_blocked || book->xlsx_omissions || book->names ||
+      (book->before &&
+       (!converting ||
+        strcmp(book->before,
+               "<office:document-meta "
+               "office:version=\"1.2\"><office:meta><meta:generator>Ziran</"
+               "meta:generator></office:meta></office:document-meta>"))) ||
+      (book->after &&
+       (!converting || strcmp(book->after, "<gnm:UIData SelectedTab=\"0\"/>"))) ||
+      book->sheet_count < 1 || book->sheet_count > 65531) {
     return NULL;
   }
   ZiranZipBuild zip = {0};
@@ -203,7 +265,7 @@ unsigned char *workbook_write_xlsx(Workbook *book, size_t *length) {
     visible |= sheet->visible;
     xml_put(&sheets, "/>");
     XmlText body = {0};
-    if (!worksheet(book, sheet, &body) || body.length > 500000000 - total) {
+    if (!worksheet(book, sheet, &body, converting) || body.length > 500000000 - total) {
       zip.failed = 1;
     }
     total += body.length;
@@ -213,7 +275,12 @@ unsigned char *workbook_write_xlsx(Workbook *book, size_t *length) {
   xml_put_integer(&sheets, "iterate", book->iterate);
   xml_put_integer(&sheets, "iterateCount", book->iterations);
   xml_put_number(&sheets, "iterateDelta", book->tolerance);
-  xml_put(&sheets, "/></workbook>");
+  xml_put(&sheets, "/>");
+  if (!zip.failed && converting &&
+      !write_pivots(book, &zip, &types, &sheets, &links, total)) {
+    zip.failed = 1;
+  }
+  xml_put(&sheets, "</workbook>");
   xml_put(&links, "</Relationships>");
   xml_put(&types, "</Types>");
   if (!visible) {
@@ -778,4 +845,488 @@ static unsigned char *edit_package(Workbook *book, size_t *length) {
   free(xml);
   ziran_zip_clear(&src);
   return ziran_zip_build(&dst, length);
+}
+
+/* ECMA-376 part 1 §18.10. Extension text is untrusted. Re-encode only this
+ * grammar of local, ungrouped reports. No part names, namespace declarations,
+ * formula attributes or relationship targets come from the extension. */
+typedef struct {
+  const char *tag, *parents, *attributes;
+} PivotTag;
+
+static const PivotTag pivot_tags[] = {
+    {"pivotTableDefinition", "root",
+     "name cacheId dataCaption grandTotalCaption rowGrandTotals colGrandTotals compact "
+     "compactData outline outlineData showHeaders useAutoFormatting "
+     "multipleFieldFilters createdVersion updatedVersion minRefreshableVersion"},
+    {"location", "pivotTableDefinition",
+     "ref firstHeaderRow firstDataRow firstDataCol"},
+    {"pivotFields", "pivotTableDefinition", "count"},
+    {"pivotField", "pivotFields",
+     "name axis dataField showAll defaultSubtotal compact outline subtotalTop"},
+    {"items", "pivotField", "count"},
+    {"item", "items", "x t n h"},
+    {"rowFields", "pivotTableDefinition", "count"},
+    {"colFields", "pivotTableDefinition", "count"},
+    {"field", "rowFields colFields", "x"},
+    {"rowItems", "pivotTableDefinition", "count"},
+    {"colItems", "pivotTableDefinition", "count"},
+    {"i", "rowItems colItems", "t i r"},
+    {"x", "i", "v"},
+    {"dataFields", "pivotTableDefinition", "count"},
+    {"dataField", "dataFields", "name fld subtotal showDataAs baseField baseItem"},
+    {"pivotTableStyleInfo", "pivotTableDefinition",
+     "name showRowHeaders showColHeaders showRowStripes showColStripes showLastColumn"},
+    {"pivotCacheDefinition", "root",
+     "saveData recordCount createdVersion refreshedVersion minRefreshableVersion "
+     "refreshOnLoad"},
+    {"cacheSource", "pivotCacheDefinition", "type"},
+    {"worksheetSource", "cacheSource", "sheet ref"},
+    {"cacheFields", "pivotCacheDefinition", "count"},
+    {"cacheField", "cacheFields", "name"},
+    {"sharedItems", "cacheField",
+     "count containsNumber containsInteger containsString containsBlank "
+     "containsMixedTypes containsSemiMixedTypes minValue maxValue"},
+    {"s", "sharedItems", "v"},
+    {"n", "sharedItems", "v"},
+    {"b", "sharedItems", "v"},
+    {"m", "sharedItems", ""}};
+
+static bool includes_word(const char *words, const char *key) {
+  while (*words) {
+    size_t n = strcspn(words, " ");
+    if (strlen(key) == n && !memcmp(words, key, n)) {
+      return true;
+    }
+    words += n + (words[n] != 0);
+  }
+  return false;
+}
+
+/* The cache is rebuilt separately. Its old payload is checked here only to
+ * refuse metadata that cannot be represented by the portable field model. */
+static bool pivot_element(XmlReader *xml, const char *parent, const Pivot *p,
+                          XmlText *out) {
+  const PivotTag *rule = NULL;
+  for (size_t i = 0; i < sizeof pivot_tags / sizeof *pivot_tags; i++) {
+    if (xml_is(xml, MAIN, pivot_tags[i].tag) &&
+        includes_word(pivot_tags[i].parents, parent)) {
+      rule = &pivot_tags[i];
+      break;
+    }
+  }
+  if (!rule) {
+    return false;
+  }
+  if (out && xml->depth == 1 && !xml_get(xml, XML_NONE, "dataCaption")) {
+    return false;
+  }
+  int depth = xml->depth;
+  const char *tag = rule->tag;
+  if (out) {
+    xml_put(out, "<");
+    xml_put(out, tag);
+    if (depth == 1) {
+      xml_put_attribute(out, "xmlns", MAIN_NS);
+    }
+  }
+  if (!strcmp(tag, "location")) {
+    WorkbookArea area;
+    if (!read_area(xml_get(xml, XML_NONE, "ref"), &area) || area.top != p->area.top ||
+        area.bottom != p->area.bottom || area.left != p->area.left ||
+        area.right != p->area.right) {
+      return false;
+    }
+  }
+  int64_t count = xml_integer(xml_get(xml, XML_NONE, "count"), -1);
+  if (xml_get(xml, XML_NONE, "count") && count < 0) {
+    return false;
+  }
+  for (int i = 0; i < xml->attribute_count; i++) {
+    const XmlAttribute *a = &xml->attributes[i];
+    const char *name = xml->store.text + a->name;
+    if (!out && depth == 1 && a->space == OFFICE_RELATIONS && !strcmp(name, "id")) {
+      continue;
+    }
+    if (a->space != XML_NONE || !includes_word(rule->attributes, name)) {
+      return false;
+    }
+    if (out) {
+      xml_put_attribute(out, name, xml->store.text + a->value);
+    }
+  }
+  if (out) {
+    xml_put(out, ">");
+  }
+  int children = 0;
+  bool seen[sizeof pivot_tags / sizeof *pivot_tags] = {false};
+  bool fields = false;
+  for (;;) {
+    XmlEvent event = xml_next(xml);
+    if (event == XML_CLOSE) {
+      break;
+    }
+    if (event == XML_TEXT) {
+      for (size_t i = 0; i < xml->text_length; i++) {
+        if (!strchr(" \t\r\n", xml->text[i])) {
+          return false;
+        }
+      }
+      continue;
+    }
+    if (event != XML_OPEN) {
+      return false;
+    }
+    if (depth == 1 || !strcmp(tag, "cacheSource") || !strcmp(tag, "cacheField") ||
+        !strcmp(tag, "pivotField")) {
+      for (size_t i = 0; i < sizeof pivot_tags / sizeof *pivot_tags; i++) {
+        if (!strcmp(xml->name, pivot_tags[i].tag)) {
+          if (seen[i]) {
+            return false;
+          }
+          seen[i] = true;
+          fields |= !strcmp(xml->name, "pivotFields");
+        }
+      }
+    }
+    if (!pivot_element(xml, tag, p, out)) {
+      return false;
+    }
+    children++;
+  }
+  if (out) {
+    xml_put(out, "</");
+    xml_put(out, tag);
+    xml_put(out, ">");
+  }
+  if (depth == 1 && out && !fields) {
+    return false;
+  }
+  return (!out || !out->failed) && (count < 0 || count == children) &&
+         (strcmp(tag, "pivotFields") || children == p->fields.count);
+}
+
+static bool pivot_xml(XmlReader *xml, const Pivot *p, XmlText *out) {
+  const char *text = out ? p->definition : p->cache;
+  xml_start(xml, text, strlen(text), xlsx_spaces);
+  bool ok = xml_next(xml) == XML_OPEN &&
+            xml_is(xml, MAIN, out ? "pivotTableDefinition" : "pivotCacheDefinition") &&
+            pivot_element(xml, "root", p, out) && xml_next(xml) == XML_END;
+  xml_finish(xml);
+  return ok;
+}
+
+static bool cache_value(XmlText *out, const Value *v) {
+  if (v->kind == FORMULA_EMPTY) {
+    xml_put(out, "<m");
+  } else if (v->kind == FORMULA_NUMBER && isfinite(v->as.number)) {
+    xml_put(out, "<n");
+    xml_put_number(out, "v", v->as.number);
+  } else if (v->kind == FORMULA_TEXT && strlen(v->as.text) == v->length &&
+             xml_fits(v->as.text, v->length, 32767)) {
+    xml_put(out, "<s");
+    xml_put_attribute(out, "v", v->as.text);
+  } else {
+    return false;
+  }
+  xml_put(out, "/>");
+  return !out->failed;
+}
+
+/* ECMA-376 §18.10 cacheFields and pivotCacheRecords. Never re-emit saved
+ * records. They may predate any number of source edits and format changes. */
+static bool build_cache(Workbook *book, const Pivot *p, int source, XmlText *cache,
+                        XmlText *records) {
+  const WorkbookArea *a = &p->source;
+  int rows = a->bottom - a->top;
+  if (rows <= 0 || rows > WORKBOOK_RESULTS / 16 / p->fields.count) {
+    return false;
+  }
+  xml_put(cache, "<pivotCacheDefinition xmlns=\"" MAIN_NS "\" xmlns:r=\"" OFFICE_NS
+                 "\" r:id=\"rId1\" saveData=\"1\"");
+  xml_put_integer(cache, "recordCount", rows);
+  xml_put(cache, "><cacheSource type=\"worksheet\"><worksheetSource");
+  xml_put_attribute(cache, "sheet", book->sheets[source]->name);
+  xml_put(cache, " ref=\"");
+  put_area(cache, a);
+  xml_put(cache, "\"/></cacheSource><cacheFields");
+  xml_put_integer(cache, "count", p->fields.count);
+  xml_put(cache, ">");
+  const Cells *cells = &book->sheets[source]->cells;
+  for (int f = 0; f < p->fields.count; f++) {
+    const Field *field = &AT(p->fields, Field, f);
+    if (field->group || field->derived || field->page ||
+        field->values.count != field->shared.count) {
+      return false;
+    }
+    Cell *header = workbook_find(cells, a->top, a->left + f);
+    if (!header || header->formula || header->value.kind != FORMULA_TEXT ||
+        strcmp(field->name, header->value.as.text)) {
+      return false;
+    }
+    xml_put(cache, "<cacheField");
+    xml_put_attribute(cache, "name", field->name);
+    xml_put(cache, "><sharedItems");
+    bool integer = true, blank = false, number = false, text = false;
+    double low = INFINITY, high = -INFINITY;
+    int n = field->shared.count;
+    for (int i = 0; i < (n ? n : rows); i++) {
+      Cell *cell = n ? NULL : workbook_find(cells, a->top + 1 + i, a->left + f);
+      const Value *v = n ? &AT(field->shared, Value, i) : cell ? &cell->value : NULL;
+      if (!v || v->kind == FORMULA_EMPTY) {
+        blank = true;
+      } else if (v->kind == FORMULA_NUMBER) {
+        number = true;
+        if (low > v->as.number) {
+          low = v->as.number;
+        }
+        if (high < v->as.number) {
+          high = v->as.number;
+        }
+        integer &= floor(v->as.number) == v->as.number;
+      } else if (v->kind == FORMULA_TEXT) {
+        text = true;
+      } else {
+        return false;
+      }
+    }
+    if (text && number) {
+      return false;
+    }
+    if (blank) {
+      xml_put_integer(cache, "containsBlank", 1);
+    }
+    if (number) {
+      xml_put(cache, " containsNumber=\"1\" containsString=\"0\"");
+      xml_put_integer(cache, "containsSemiMixedTypes", blank);
+      xml_put_integer(cache, "containsInteger", integer);
+      xml_put_number(cache, "minValue", low);
+      xml_put_number(cache, "maxValue", high);
+    }
+    if (n) {
+      xml_put_integer(cache, "count", n);
+      xml_put(cache, ">");
+      for (int i = 0; i < n; i++) {
+        if (!cache_value(cache, &AT(field->shared, Value, i))) {
+          return false;
+        }
+      }
+      xml_put(cache, "</sharedItems>");
+    } else {
+      xml_put(cache, "/>");
+    }
+    xml_put(cache, "</cacheField>");
+  }
+  xml_put(cache, "</cacheFields></pivotCacheDefinition>");
+  xml_put(records, "<pivotCacheRecords xmlns=\"" MAIN_NS "\"");
+  xml_put_integer(records, "count", rows);
+  xml_put(records, ">");
+  for (int r = a->top + 1; r <= a->bottom; r++) {
+    xml_put(records, "<r>");
+    for (int f = 0; f < p->fields.count; f++) {
+      const Field *field = &AT(p->fields, Field, f);
+      Cell *cell = workbook_find(cells, r, a->left + f);
+      if (cell && (cell->formula || cell->part)) {
+        return false;
+      }
+      Value empty = {0};
+      const Value *v = cell ? &cell->value : &empty;
+      if (field->shared.count) {
+        int k = 0;
+        while (k < field->shared.count &&
+               !same_value(v, &AT(field->shared, Value, k))) {
+          k++;
+        }
+        if (k == field->shared.count) {
+          return false;
+        }
+        xml_put(records, "<x");
+        xml_put_integer(records, "v", k);
+        xml_put(records, "/>");
+      } else if (!cache_value(records, v)) {
+        return false;
+      }
+    }
+    xml_put(records, "</r>");
+    if (records->failed || records->length > WORKBOOK_RESULTS) {
+      return false;
+    }
+  }
+  xml_put(records, "</pivotCacheRecords>");
+  return !records->failed && !cache->failed;
+}
+
+/* ECMA-376 part 2. All part paths and relationship IDs are local and generated.
+ * A worksheet links to each report. The workbook and report link to the same
+ * cache, which owns exactly one records part. */
+static void pivot_link(XmlText *links, const char *id, const char *kind,
+                       const char *path) {
+  xml_put(links, "<Relationship");
+  xml_put_attribute(links, "Id", id);
+  xml_put(links, " Type=\"" OFFICE_NS "/");
+  xml_put(links, kind);
+  xml_put(links, "\"");
+  xml_put_attribute(links, "Target", path);
+  xml_put(links, "/>");
+}
+
+static void pivot_part(ZiranZipBuild *zip, XmlText *types, const char *kind, int i,
+                       XmlText *body, const char *child, int child_id) {
+  const char *folder = !strcmp(kind, "pivotTable") ? "pivotTables" : "pivotCache";
+  char path[128];
+  snprintf(path, sizeof path, "/xl/%s/%s%d.xml", folder, kind, i);
+  xml_put(types, "<Override");
+  xml_put_attribute(types, "PartName", path);
+  xml_put(types, " ContentType=\"" MIME);
+  xml_put(types, kind);
+  xml_put(types, "+xml\"/>");
+  part(zip, path + 1, body);
+  if (child) {
+    XmlText rels = {0};
+    char target[128];
+    snprintf(target, sizeof target, "../pivotCache/%s%d.xml", child, child_id);
+    xml_put(&rels, RELS);
+    pivot_link(&rels, "rId1", child, target);
+    xml_put(&rels, "</Relationships>");
+    snprintf(path, sizeof path, "xl/%s/_rels/%s%d.xml.rels", folder, kind, i);
+    part(zip, path, &rels);
+  }
+}
+
+/* A single label lane has an unambiguous cell for every ordinary item.
+ * Verify it independently from the aggregate cells checked by pivot_matches. */
+static bool pivot_labels(const Sheet *sheet, const Pivot *p, const Axis *axis,
+                         bool column) {
+  if (axis->fields.count != 1 || axis->measures ||
+      (column ? p->rows.offset : p->columns.offset) != 1) {
+    return true;
+  }
+  const Field *field = &AT(p->fields, Field, AT(axis->fields, int, 0));
+  for (int i = 0; i < axis->entries.count; i++) {
+    const Entry *e = &AT(axis->entries, Entry, i);
+    if (e->skip || e->subtotal || e->grand) {
+      continue;
+    }
+    const Item *item = &AT(field->items, Item, AT(e->indices, int, 0));
+    int offset = axis->offset + i;
+    const Cell *cell = workbook_find(&sheet->cells, p->area.top + (column ? 0 : offset),
+                                     p->area.left + (column ? offset : 0));
+    if (!cell || cell->formula) {
+      return false;
+    }
+    if (item->caption) {
+      if (cell->value.kind != FORMULA_TEXT ||
+          strcmp(cell->value.as.text, item->caption)) {
+        return false;
+      }
+    } else if (!same_value(&cell->value, &AT(field->values, Value, item->index))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool write_pivots(Workbook *book, ZiranZipBuild *zip, XmlText *types,
+                         XmlText *sheets, XmlText *links, size_t total) {
+  int count = 0;
+  for (int i = 0; i < book->sheet_count; i++) {
+    for (const Pivot *p = book->sheets[i]->pivots; p; p = p->next) {
+      if (++count > (int)ZIRAN_ZIP_ENTRY_LIMIT / 2) {
+        return false;
+      }
+    }
+  }
+  XmlReader *xml = malloc(sizeof *xml);
+  const Pivot **previous = calloc(count, sizeof *previous);
+  if (!xml || !previous) {
+    free(xml);
+    free(previous);
+    return false;
+  }
+  xml_put(sheets, "<pivotCaches>");
+  int n = 0;
+  for (int i = 0; !zip->failed && i < book->sheet_count; i++) {
+    if (!book->sheets[i]->pivots) {
+      continue;
+    }
+    XmlText rels = {0};
+    xml_put(&rels, RELS);
+    for (const Pivot *p = book->sheets[i]->pivots; !zip->failed && p; p = p->next) {
+      int source =
+          p->sheet ? workbook_find_sheet(book, p->sheet, strlen(p->sheet)) : -1;
+      if (source < 0 || p->partial || p->moved || p->cache_id < 0 ||
+          p->cache_id > UINT32_MAX || !fits(p->source.bottom, p->source.right) ||
+          !fits(p->area.bottom, p->area.right) || !p->fields.count ||
+          p->fields.count != p->source.right - p->source.left + 1 ||
+          !pivot_xml(xml, p, NULL)) {
+        zip->failed = 1;
+        break;
+      }
+      int cache = n + 1;
+      if (!p->name || !*p->name || !xml_fits(p->name, strlen(p->name), 255) ||
+          !pivot_labels(book->sheets[i], p, &p->rows, false) ||
+          !pivot_labels(book->sheets[i], p, &p->columns, true)) {
+        zip->failed = 1;
+      }
+      for (int j = 0; !zip->failed && j < n; j++) {
+        const Pivot *other = previous[j];
+        if (!formula_compare_text(p->name, strlen(p->name), other->name,
+                                  strlen(other->name))) {
+          zip->failed = 1;
+        }
+        if (p->cache_id == other->cache_id) {
+          if (strcmp(p->cache, other->cache)) {
+            zip->failed = 1;
+          }
+          if (cache > j + 1) {
+            cache = j + 1;
+          }
+        }
+      }
+      if (zip->failed) {
+        break;
+      }
+      previous[n++] = p;
+      XmlText table = {0}, definition = {0}, records = {0};
+      if (!pivot_xml(xml, p, &table) ||
+          (cache == n && !build_cache(book, p, source, &definition, &records)) ||
+          table.length + definition.length + records.length > 500000000 - total ||
+          !pivot_matches(book, p, i, source)) {
+        xml_free(&table);
+        xml_free(&definition);
+        xml_free(&records);
+        zip->failed = 1;
+        break;
+      }
+      total += table.length + definition.length + records.length;
+      char id[32], target[128];
+      snprintf(id, sizeof id, "rId%d", n);
+      snprintf(target, sizeof target, "../pivotTables/pivotTable%d.xml", n);
+      pivot_link(&rels, id, "pivotTable", target);
+      pivot_part(zip, types, "pivotTable", n, &table, "pivotCacheDefinition", cache);
+      if (cache == n) {
+        snprintf(id, sizeof id, "rId%d", book->sheet_count + n);
+        snprintf(target, sizeof target, "pivotCache/pivotCacheDefinition%d.xml", cache);
+        pivot_link(links, id, "pivotCacheDefinition", target);
+        xml_put(sheets, "<pivotCache");
+        xml_put_integer(sheets, "cacheId", p->cache_id);
+        xml_put_attribute(sheets, "r:id", id);
+        xml_put(sheets, "/>");
+        pivot_part(zip, types, "pivotCacheDefinition", cache, &definition,
+                   "pivotCacheRecords", cache);
+        pivot_part(zip, types, "pivotCacheRecords", cache, &records, NULL, 0);
+      }
+    }
+    xml_put(&rels, "</Relationships>");
+    char path[96];
+    snprintf(path, sizeof path, "xl/worksheets/_rels/sheet%d.xml.rels", i + 1);
+    part(zip, path, &rels);
+  }
+  xml_put(sheets, "</pivotCaches>");
+  if (zip->count + 3 > ZIRAN_ZIP_ENTRY_LIMIT) {
+    zip->failed = 1;
+  }
+  free(previous);
+  free(xml);
+  return !zip->failed;
 }

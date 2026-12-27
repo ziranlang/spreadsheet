@@ -26,9 +26,16 @@ undo and files. Formulas come from `ziran/formula`, which follows OpenFormula.
   items keep their indices. Reports without saved records stay that way.
   Formula sources, changed headers, new categories, inconsistent records,
   unsupported grouping changes and overwritten report values prevent saving.
-  This requires the original XLSX package. It does not create pivot tables
-  from Gnumeric or ODS. Run `python3 tests/xlsx_pivot.py` for two disk saves,
-  independent openpyxl reads, native reopens and refusal cases.
+- After a Gnumeric or ODS save and reopen, XLSX export can rebuild local,
+  fixed-layout pivot tables retained in Workbook's extension. Export generates
+  package relationships, shares matching caches and builds new records from
+  current worksheet cells, even when the original cache had no saved records.
+  Conversion supports plain sheets with default views and ungrouped fields
+  containing text or numbers and blanks. It refuses formula inputs, mixed
+  field types, moved or expanded reports, filters, unsupported formatting,
+  external sources and unknown pivot markup. It cannot recover an extension
+  stripped by another editor. Run `python3 tests/xlsx_pivot.py` for physical
+  saves, independent openpyxl reads, native reopens and refusal cases.
 
 ```ts
 import { createWorkbook } from "ziran/spreadsheet/workbook";

@@ -517,6 +517,7 @@ static bool read_table(Package *p, Pivot *table) {
   if (!xml_is(xml, MAIN, "pivotTableDefinition")) {
     return false;
   }
+  table->name = label(p, "name");
   table->cache_id = xml_integer(xml_get(xml, XML_NONE, "cacheId"), -1);
   bool located = false;
   while (xml_child(xml, 1)) {
