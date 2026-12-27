@@ -29,6 +29,8 @@ RULES = ('<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}">'
 def fixture(path, content, chart=False):
     book = Workbook()
     book.active.append([7, 'old', '=A1*2'])
+    book.active.append([-3, 'loss'])
+    book.active.append([2, 'gain'])
     book.create_sheet('Other')['A1'] = True
     seed = BytesIO()
     book.save(seed)
@@ -53,6 +55,11 @@ def fixture(path, content, chart=False):
             OFFICE + '/chartEx', 'http://schemas.microsoft.com/office/2014/relationships/chartEx')
         parts['xl/charts/c.xml'] = (f'<chartSpace xmlns="{CX}"><chartData/><chart><plotArea>'
             '<plotAreaRegion><series layoutId="waterfall"/></plotAreaRegion></plotArea></chart></chartSpace>')
+        if chart == 'live':
+            parts['xl/charts/c.xml'] = parts['xl/charts/c.xml'].replace('<chartData/>',
+                '<chartData><data id="4"><strDim type="cat"><f>Sheet!$B$1:$B$3</f></strDim>'
+                '<numDim type="val"><f>Sheet!$A$1:$A$3</f></numDim></data></chartData>').replace(
+                'layoutId="waterfall"/>', 'layoutId="waterfall"><dataId val="4"/></series>')
         parts['[Content_Types].xml'] = parts['[Content_Types].xml'].replace(b'</Types>',
             b'<Override PartName="/xl/drawings/d.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>'
             b'<Override PartName="/xl/charts/c.xml" ContentType="application/vnd.ms-office.chartex+xml"/></Types>')
@@ -81,10 +88,15 @@ if __name__ == '__main__':
 
         fixture(path, '<drawing r:id="r1"/>', True)
         check(['chart'])
+        fixture(path, '<drawing r:id="r1"/>', 'live')
+        check(['chart'])
+        subprocess.run([reader, path, '--waterfall'], check=True)
         fixture(path, RULES)
         check(['conditionalFormatting'])
+        subprocess.run([reader, path, '--stars'], check=True)
         path.write_bytes(wrapped_rules())
         check(['conditionalFormatting'])
+        subprocess.run([reader, path, '--stars'], check=True)
         book = Workbook()
         book.active.append([7, 'old', '=A1*2'])
         book.create_sheet('Other')['A1'] = True

@@ -28,6 +28,7 @@ const XmlSpace xlsx_spaces[] = {
     {"http://purl.org/dc/elements/1.1/", "dc", CORE},
     {"http://purl.org/dc/terms/", "dcterms", CORE},
     {"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main", "x14", X14},
+    {"http://schemas.microsoft.com/office/excel/2006/main", "xm", EXCEL_MAIN},
     {NULL, NULL, 0}};
 
 void workbook_import_omissions(const Workbook *book, WorkbookFunctionVisit visit,
@@ -1128,15 +1129,31 @@ static bool read_worksheet(SheetInput *of) {
       /* MS-XLSX 2.6.2 and ECMA-376 Part 3. A choice can wrap the extension
        * list or its contents. Inspect skipped branches without applying both
        * the newer rule and its fallback. Keep ordinary sibling rules. */
+      int fallback = 0, choice = 0;
       while (in->xml->depth > 1) {
         XmlEvent event = xml_next(in->xml);
         if (event == XML_FAILED || event == XML_END) {
           return false;
         }
+        if (event == XML_CLOSE && in->xml->depth < fallback) fallback = 0;
+        if (event == XML_CLOSE && in->xml->depth < choice) choice = 0;
+        if (event == XML_OPEN && xml_is(in->xml, COMPAT, "Fallback")) {
+          fallback = in->xml->depth;
+        }
+        if (event == XML_OPEN && xml_is(in->xml, COMPAT, "Choice")) {
+          if (choice || !xml_prefix_is(in->xml, attribute(in, "Requires"), X14)) {
+            if (!fallback) fallback = in->xml->depth;
+          } else {
+            choice = in->xml->depth - 1;
+          }
+        }
         if (event == XML_OPEN && (xml_is(in->xml, X14, "conditionalFormattings") ||
                                   xml_is(in->xml, X14, "conditionalFormatting") ||
                                   named(in, "conditionalFormatting"))) {
           in->book->xlsx_omissions |= OMIT_CONDITIONAL;
+          if (!fallback && xml_is(in->xml, X14, "conditionalFormatting")) {
+            xlsx_extended_icons(in->package, of->sheet);
+          }
         }
       }
     } else if (named(in, "conditionalFormatting")) {

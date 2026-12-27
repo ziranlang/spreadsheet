@@ -82,6 +82,7 @@ XmlEvent xml_next(XmlReader *reader);
 bool xml_child(XmlReader *reader, int depth);
 /* Leaves out the rest of the current element. */
 bool xml_skip(XmlReader *reader);
+bool xml_prefix_is(const XmlReader *reader, const char *prefix, int space);
 bool xml_is(const XmlReader *reader, int space, const char *name);
 /* The value of an attribute of the last XML_OPEN, or NULL. It lives until xml_next. */
 const char *xml_get(const XmlReader *reader, int space, const char *name);

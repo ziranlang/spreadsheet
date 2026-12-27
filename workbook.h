@@ -257,6 +257,7 @@ typedef enum {
   CHART_STOCK,
   CHART_SURFACE,
   CHART_SURFACE_3D,
+  CHART_WATERFALL,
   CHART_KINDS
 } WorkbookChartKind;
 

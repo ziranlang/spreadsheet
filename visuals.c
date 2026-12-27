@@ -128,10 +128,8 @@ static const char *attr_visual(XmlReader *xml, const char *name) {
   return xml_get(xml, XML_NONE, name);
 }
 
-static bool parse_visual(Loader *loader, Sheet *sheet, XmlReader *xml, Package *package,
-                         XlsxLooks *looks, const char *areas, int kind,
-                         int64_t priority) {
-  int space = package ? MAIN : VISUAL_XML, depth = xml->depth, colors = 0, ranges = 0;
+static bool attach_visual(Loader *loader, Sheet *sheet, const char *areas, const Visual *rule) {
+  int ranges = 0;
   WorkbookArea a;
   for (const char *p = areas; (p = next_area(p, &a));) {
     ranges++;
@@ -143,9 +141,19 @@ static bool parse_visual(Loader *loader, Sheet *sheet, XmlReader *xml, Package *
   if (!v) {
     return false;
   }
+  *v = *rule;
+  v->areas = (WorkbookArea *)(v + 1);
   for (const char *p = areas; (p = next_area(p, &a));) {
     v->areas[v->ranges++] = a;
   }
+  v->next = sheet->visuals;
+  sheet->visuals = v;
+  return true;
+}
+
+static bool read_visual(Loader *loader, XmlReader *xml, Package *package, XlsxLooks *looks,
+                        Visual *v, int space, int kind, int64_t priority) {
+  int depth = xml->depth, colors = 0;
   v->kind = kind;
   v->priority = priority;
   v->hide = !xml_true(attr_visual(xml, "showValue"), true);
@@ -160,7 +168,9 @@ static bool parse_visual(Loader *loader, Sheet *sheet, XmlReader *xml, Package *
     if (!set) {
       set = "3TrafficLights1";
     }
-    v->set = xlsx_icon_set(set);
+    if (space == X14 && xml_true(attr_visual(xml, "custom"), false)) return false;
+    v->set = space != MAIN && !strcmp(set, "3Stars") ? "3Stars" : xlsx_icon_set(set);
+    if (space == X14 && strcmp(set, "3Stars")) return false;
     if (!v->set) {
       return false;
     }
@@ -178,6 +188,11 @@ static bool parse_visual(Loader *loader, Sheet *sheet, XmlReader *xml, Package *
       v->type[i] = t;
       v->inclusive[i] = xml_true(attr_visual(xml, "gte"), true);
       const char *val = attr_visual(xml, "val");
+      if (space == X14 && t >= NUMBER) {
+        size_t length;
+        if (!xml_child(xml, depth + 1) || !xml_is(xml, EXCEL_MAIN, "f")) return false;
+        val = xml_content(xml, &length);
+      }
       if (t == EXPRESSION) {
         if (!val || !*val) {
           return false;
@@ -212,7 +227,7 @@ static bool parse_visual(Loader *loader, Sheet *sheet, XmlReader *xml, Package *
         return false;
       }
       v->value[i] = x;
-    } else if (xml_is(xml, space, "color") && colors < 3) {
+    } else if (kind != ICON && xml_is(xml, space, "color") && colors < 3) {
       int64_t c = package ? (int64_t)xlsx_color(package, looks, 0)
                           : xml_integer(attr_visual(xml, "rgba"), 0);
       if (c <= 0 || c > UINT32_MAX) {
@@ -228,9 +243,39 @@ static bool parse_visual(Loader *loader, Sheet *sheet, XmlReader *xml, Package *
                     : (colors < 2 || colors != v->count)) {
     return false;
   }
-  v->next = sheet->visuals;
-  sheet->visuals = v;
   return true;
+}
+
+/* MS-XLSX puts xm:sqref after the rules. Delay attaching until it is known. */
+void xlsx_extended_icons(Package *package, Sheet *sheet) {
+  XmlReader *xml = package->xml;
+  int depth = xml->depth;
+  Visual rule = {.sheet = -1};
+  bool ready = false;
+  while (xml_child(xml, depth)) {
+    if (xml_is(xml, X14, "cfRule")) {
+      const char *type = attr_visual(xml, "type");
+      int64_t priority = xml_integer(attr_visual(xml, "priority"), 0);
+      if (ready || !type || strcmp(type, "iconSet") || priority <= 0 ||
+          !xml_child(xml, depth + 1) || !xml_is(xml, X14, "iconSet") ||
+          !read_visual(package->loader, xml, package, NULL, &rule, X14, ICON, priority)) return;
+      ready = true;
+    } else if (ready && xml_is(xml, EXCEL_MAIN, "sqref")) {
+      size_t length;
+      const char *areas = xml_content(xml, &length);
+      if (areas) attach_visual(package->loader, sheet, areas, &rule);
+      return;
+    }
+  }
+}
+
+static bool parse_visual(Loader *loader, Sheet *sheet, XmlReader *xml, Package *package,
+                         XlsxLooks *looks, const char *areas, int kind, int64_t priority) {
+  Visual rule = {.sheet = -1};
+  /* ODS supplies sqref in the current element's transient attribute storage. */
+  if (!package && areas) areas = workbook_text(loader->book, areas, strlen(areas));
+  return read_visual(loader, xml, package, looks, &rule, package ? MAIN : VISUAL_XML,
+                     kind, priority) && attach_visual(loader, sheet, areas, &rule);
 }
 
 bool xlsx_visual(Package *package, XlsxLooks *looks, Sheet *sheet, const char *areas,

@@ -6,6 +6,7 @@
 
 #include "../store.h"
 
+#include <assert.h>
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -263,6 +264,31 @@ int main(int count, char **args) {
   if (!book) {
     printf("refused: %s\n", problem);
     return count == 3 && !strcmp(args[2], "--refuse-gnumeric");
+  }
+  if (count == 3 && !strcmp(args[2], "--stars")) {
+    for (int i = 0; i < 3; i++) {
+      WorkbookVisual v = workbook_visual(book, 0, i, 0);
+      assert(v.icon_set && !strcmp(v.icon_set, "3Stars") && v.icon == (i + 2) % 3);
+    }
+    assert(workbook_set_cell(book, 0, 2, 0, "20", 2));
+    assert(workbook_visual(book, 0, 2, 0).icon == 2);
+    workbook_free(book);
+    return 0;
+  }
+  if (count == 3 && !strcmp(args[2], "--waterfall")) {
+    assert(workbook_object_count(book, 0) == 1);
+    WorkbookChart *chart = workbook_chart(book, workbook_object(book, 0, 0));
+    assert(chart && chart->count == 1 && chart->plots[0].kind == CHART_WATERFALL);
+    assert(chart->plots[0].count == 1);
+    WorkbookSeries *series = chart->plots[0].series;
+    assert(series->values && strstr(series->values, "$A$1:$A$3"));
+    assert(series->labels && strstr(series->labels, "$B$1:$B$3"));
+    workbook_chart_free(chart);
+    size_t size;
+    assert(!workbook_save(book, WORKBOOK_ODS, &size));
+    assert(!workbook_save(book, WORKBOOK_GNUMERIC, &size));
+    workbook_free(book);
+    return 0;
   }
   if (count == 3 && !strcmp(args[2], "--omissions")) {
     workbook_import_omissions(book, show_omission, stdout);

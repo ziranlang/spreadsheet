@@ -111,6 +111,7 @@ typedef struct {
   Relations relations;
   Drawings *objects;
   Pictures *pictures;
+  bool choice[XML_DEPTH + 1];
 } Input;
 
 static bool in_place(const Input *in, const char *name) {
@@ -264,21 +265,31 @@ static void read_shape(Input *in, Shape *shape, Transform *t) {
   }
 }
 
-/* The object of an anchor with everything in it. */
-/* ECMA-376 Part 3 AlternateContent can surround an anchor or its frame.
- * Inspect skipped branches for charts without importing a substitute picture. */
+/* AlternateContent can wrap the anchor or frame. Enter only the ChartEx
+ * choice, then resume at the original depth, skipping the fallback. */
 static bool drawing_child(Input *in, int depth) {
-  while (xml_child(in->xml, depth)) {
-    if (!xml_is(in->xml, COMPAT, "AlternateContent")) {
-      return true;
-    }
-    while (in->xml->depth > depth) {
-      XmlEvent event = xml_next(in->xml);
-      if (event == XML_FAILED || event == XML_END) {
-        return false;
+  XmlReader *xml = in->xml;
+  if (in->choice[depth]) {
+    if (xml_child(xml, depth + 2)) return true;
+    in->choice[depth] = false;
+  }
+  while (xml_child(xml, depth)) {
+    if (!xml_is(xml, COMPAT, "AlternateContent")) return true;
+    while (xml->depth > depth) {
+      XmlEvent event = xml_next(xml);
+      if (event == XML_FAILED || event == XML_END) return false;
+      if (event != XML_OPEN) continue;
+      if (xml->depth == depth + 2 && xml_is(xml, COMPAT, "Choice")) {
+        const char *requires = attribute(xml, "Requires");
+        if (xml_prefix_is(xml, requires, CHART_EX)) {
+          if (xml_child(xml, depth + 2)) {
+            in->choice[depth] = true;
+            return true;
+          }
+          continue;
+        }
       }
-      if (event == XML_OPEN &&
-          (xml_is(in->xml, CHART_EX, "chart") || xml_is(in->xml, CHART, "chart"))) {
+      if (xml_is(xml, CHART_EX, "chart") || xml_is(xml, CHART, "chart")) {
         in->book->xlsx_omissions |= OMIT_CHART;
       }
     }
@@ -321,6 +332,10 @@ static void read_content(Input *in, Shape *shape, Transform *t) {
         shape->cut[at] = (double)value / 100000;
       }
     } else if (xml_is(in->xml, CHART_EX, "chart")) {
+      const Relation *relation = xlsx_relation(&in->relations, xml_get(in->xml, OFFICE_RELATIONS, "id"));
+      if (relation && !relation->external && !strcmp(relation->type, "chartEx")) {
+        shape->chart = relation->target;
+      }
       in->book->xlsx_omissions |= OMIT_CHART;
     } else if (xml_is(in->xml, CHART, "chart")) {
       const char *id = xml_get(in->xml, OFFICE_RELATIONS, "id");

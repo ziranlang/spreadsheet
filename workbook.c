@@ -835,7 +835,7 @@ static zx_value chart_series(Workbook *book, int32_t sheet,
 static zx_value chart_plot(Workbook *book, int32_t sheet, const WorkbookPlot *plot) {
   static const char *const kinds[CHART_KINDS] = {
       "columns", "bars",    "lines", "areas", "pie",     "ring",
-      "scatter", "bubbles", "radar", "stock", "surface", "surface3d"};
+      "scatter", "bubbles", "radar", "stock", "surface", "surface3d", "waterfall"};
   static const char *const groupings[] = {"", "stacked", "percent"};
   zx_value item = zxv_object(), list = zxv_array();
   for (int32_t at = 0; at < plot->count; at++) {

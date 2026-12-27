@@ -418,6 +418,12 @@ static bool resolve(const XmlReader *reader, const char *prefix, int *space,
   return !*prefix;
 }
 
+bool xml_prefix_is(const XmlReader *reader, const char *prefix, int space) {
+  size_t address;
+  int found;
+  return prefix && resolve(reader, prefix, &found, &address) && found == space;
+}
+
 static bool declare(XmlReader *reader, const char *prefix, const char *address) {
   if (reader->declared_count >= XML_NAMESPACES) {
     return false;

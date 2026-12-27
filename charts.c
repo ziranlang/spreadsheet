@@ -80,7 +80,8 @@ static const struct {
                   {"GogRadarPlot", CHART_RADAR},    {"GogRadarAreaPlot", CHART_RADAR},
                   /* Private types keep the series roles through a native round trip. */
                   {"ZiranStockPlot", CHART_STOCK}, {"ZiranSurfacePlot", CHART_SURFACE},
-                  {"ZiranSurface3DPlot", CHART_SURFACE_3D}};
+                  {"ZiranSurface3DPlot", CHART_SURFACE_3D},
+                  {"ZiranWaterfallPlot", CHART_WATERFALL}};
 
 static const char *const axis_roles[4] = {"X-Axis", "Y-Axis", "X-Axis", "Y-Axis"};
 

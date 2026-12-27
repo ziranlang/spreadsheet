@@ -501,6 +501,64 @@ static void read_chart(Input *in) {
   }
 }
 
+/* ChartEx single-series waterfalls. Keep live worksheet formulas in the
+ * chart model. A subtotal changes the accumulation and needs its own layout. */
+static const char *dimension_formula(Input *in) {
+  XmlReader *xml = in->xml;
+  int depth = xml->depth;
+  while (xml_child(xml, depth)) {
+    if (!xml_is(xml, CHART_EX, "f")) continue;
+    size_t length;
+    const char *text = xml_content(xml, &length);
+    if (!text || !length) return NULL;
+    XmlText formula = {0};
+    xml_put(&formula, "=");
+    xlsx_plain_formula(&formula, text, length);
+    FormulaTree *tree = formula.failed ? NULL : formula_parse(formula.text, formula.length);
+    const char *result = tree ? workbook_text(in->book, formula.text, formula.length) : NULL;
+    formula_tree_free(tree);
+    xml_free(&formula);
+    return result;
+  }
+  return NULL;
+}
+
+static void read_waterfall(Input *in) {
+  XmlReader *xml = in->xml;
+  const char *values = NULL, *labels = NULL;
+  int64_t id = -1, source = -1;
+  bool series = false;
+  while (xml->depth) {
+    XmlEvent event = xml_next(xml);
+    if (event == XML_FAILED || event == XML_END) return;
+    if (event != XML_OPEN || xml->space != CHART_EX) continue;
+    if (xml_is(xml, CHART_EX, "data")) {
+      if (id >= 0) return;
+      id = xml_integer(xml_get(xml, XML_NONE, "id"), -1);
+    } else if (xml_is(xml, CHART_EX, "numDim") || xml_is(xml, CHART_EX, "strDim")) {
+      const char *type = xml_get(xml, XML_NONE, "type");
+      if (type && !strcmp(type, "val") && !values) values = dimension_formula(in);
+      else if (type && !strcmp(type, "cat") && !labels) labels = dimension_formula(in);
+      else return;
+    } else if (xml_is(xml, CHART_EX, "series")) {
+      const char *layout = xml_get(xml, XML_NONE, "layoutId");
+      if (series || !layout || strcmp(layout, "waterfall")) return;
+      series = true;
+    } else if (xml_is(xml, CHART_EX, "dataId")) {
+      source = xml_integer(value_of(in), -1);
+    } else if (xml_is(xml, CHART_EX, "idx") || xml_is(xml, CHART_EX, "subtotal")) {
+      return;
+    }
+  }
+  if (!series || !values || id < 0 || source != id) return;
+  WorkbookPlot *plot = chart_add_plot(in->chart, CHART_WATERFALL);
+  WorkbookSeries *row = plot ? chart_add_series(in->book, plot) : NULL;
+  if (row) {
+    row->values = values;
+    row->labels = labels;
+  }
+}
+
 bool xlsx_read_chart(Package *package, const XlsxLooks *looks, const char *part,
                      const char *place, XmlText *out) {
   Input in;
@@ -510,7 +568,10 @@ bool xlsx_read_chart(Package *package, const XlsxLooks *looks, const char *part,
   in.looks = looks;
   in.chart = chart_new(in.book);
   bool good = in.chart && package_open(package, part, xlsx_spaces);
-  while (good && xml_child(in.xml, 1)) {
+  if (good && xml_is(in.xml, CHART_EX, "chartSpace")) {
+    in.book->xlsx_omissions |= OMIT_CHART;
+    read_waterfall(&in);
+  } else while (good && xml_child(in.xml, 1)) {
     if (named(&in, "chart")) {
       read_chart(&in);
     }
