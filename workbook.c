@@ -5,16 +5,31 @@
 #include <string.h>
 #include <ziran_value.h>
 
-/* Documents for programs in every language. A document is an object whose functions
- * keep the number of a Workbook. */
+/* Slots are reused, but a closed document or released handle must never name
+ * the next occupant. Keep each serial exact when passed through a ZX number. */
+typedef struct {
+  WorkbookClip *value;
+  double serial;
+} ClipSlot;
+
+typedef struct {
+  WorkbookStep *value;
+  double serial;
+} StepSlot;
 
 typedef struct {
   Workbook *book;
-  /* Copies and undo steps that a program still holds. */
-  WorkbookClip **clips;
-  WorkbookStep **steps;
+  double serial;
+  ClipSlot *clips;
+  StepSlot *steps;
   int32_t clip_count, step_count;
 } Entry;
+
+static double last_serial;
+
+static bool available(void) {
+  return last_serial < 9007199254740991.0;
+}
 
 static Entry *entries;
 static int32_t entry_count;
@@ -61,12 +76,21 @@ static WorkbookArea area_of(zx_value arguments) {
   return area;
 }
 
-static Entry *entry_of(zx_value self) {
-  int32_t at = whole(self);
-  if (at < 0 || at >= entry_count || !entries[at].book) {
-    zxv_throw(zxv_error(zxv_string("this workbook is closed")));
+static Entry *find_entry(zx_value self) {
+  int32_t at = integer(self, 0);
+  if (at < 0 || at >= entry_count || !entries[at].book ||
+      !zxv_equal(argument(self, 1), zxv_number(entries[at].serial))) {
+    return NULL;
   }
   return &entries[at];
+}
+
+static Entry *entry_of(zx_value self) {
+  Entry *entry = find_entry(self);
+  if (!entry) {
+    zxv_throw(zxv_error(zxv_string("this workbook is closed")));
+  }
+  return entry;
 }
 
 static Workbook *book_of(zx_value self) {
@@ -107,14 +131,14 @@ static double random_number(void *state) {
 /* ------------------------------------------------------------------------- sheets */
 
 static zx_value close_book(zx_value self, zx_value arguments) {
-  Entry *entry = &entries[whole(self)];
+  Entry *entry = find_entry(self);
   (void)arguments;
-  if (entry->book) {
+  if (entry) {
     for (int32_t at = 0; at < entry->clip_count; at++) {
-      workbook_clip_free(entry->clips[at]);
+      workbook_clip_free(entry->clips[at].value);
     }
     for (int32_t at = 0; at < entry->step_count; at++) {
-      workbook_step_free(entry->book, entry->steps[at]);
+      workbook_step_free(entry->book, entry->steps[at].value);
     }
     free(entry->clips);
     free(entry->steps);
@@ -885,29 +909,29 @@ static zx_value chart_data(zx_value self, zx_value arguments) {
 
 /* ---------------------------------------------------------- copies and undo steps */
 
-/* A record with the numbers of the document and of what it holds for the program. */
-static zx_value held(zx_value self, int32_t at) {
-  return zxv_record("book", self, "at", zxv_number(at));
+/* The serial also distinguishes copies from undo steps at the same index. */
+static zx_value held(zx_value self, int32_t at, double serial) {
+  return zxv_list(argument(self, 0), zxv_number(at), zxv_number(serial));
 }
 
 static WorkbookClip **clip_of(zx_value state) {
-  int32_t at = whole(zxv_get(state, zxv_string("at")));
-  int32_t book = whole(zxv_get(state, zxv_string("book")));
+  int32_t book = integer(state, 0), at = integer(state, 1);
   if (book < 0 || book >= entry_count || at < 0 || at >= entries[book].clip_count ||
-      !entries[book].clips[at]) {
+      !entries[book].clips[at].value ||
+      !zxv_equal(argument(state, 2), zxv_number(entries[book].clips[at].serial))) {
     zxv_throw(zxv_error(zxv_string("this copy was released")));
   }
-  return &entries[book].clips[at];
+  return &entries[book].clips[at].value;
 }
 
 static WorkbookStep **step_of(zx_value state) {
-  int32_t at = whole(zxv_get(state, zxv_string("at")));
-  int32_t book = whole(zxv_get(state, zxv_string("book")));
+  int32_t book = integer(state, 0), at = integer(state, 1);
   if (book < 0 || book >= entry_count || at < 0 || at >= entries[book].step_count ||
-      !entries[book].steps[at]) {
+      !entries[book].steps[at].value ||
+      !zxv_equal(argument(state, 2), zxv_number(entries[book].steps[at].serial))) {
     zxv_throw(zxv_error(zxv_string("this undo step was released")));
   }
-  return &entries[book].steps[at];
+  return &entries[book].steps[at].value;
 }
 
 static zx_value clip_rows(zx_value state, zx_value arguments) {
@@ -936,22 +960,26 @@ static zx_value copy_range(zx_value self, zx_value arguments) {
   Entry *entry = entry_of(self);
   WorkbookArea area = area_of(arguments);
   int32_t at = 0;
-  while (at < entry->clip_count && entry->clips[at]) {
+  if (!available()) {
+    return zxv_null();
+  }
+  while (at < entry->clip_count && entry->clips[at].value) {
     at++;
   }
   if (at == entry->clip_count) {
-    WorkbookClip **clips = realloc(entry->clips, ((size_t)at + 1) * sizeof *clips);
+    ClipSlot *clips = realloc(entry->clips, ((size_t)at + 1) * sizeof *clips);
     if (!clips) {
       return zxv_null();
     }
     entry->clips = clips;
-    entry->clips[entry->clip_count++] = NULL;
+    entry->clip_count++;
   }
-  entry->clips[at] = workbook_copy(entry->book, integer(arguments, 0), &area);
-  if (!entry->clips[at]) {
+  entry->clips[at].value = workbook_copy(entry->book, integer(arguments, 0), &area);
+  if (!entry->clips[at].value) {
     return zxv_null();
   }
-  zx_value state = held(self, at);
+  entry->clips[at].serial = ++last_serial;
+  zx_value state = held(self, at, last_serial);
   return zxv_record("rows", zxv_bind(clip_rows, state), "columns",
                     zxv_bind(clip_columns, state), "release",
                     zxv_bind(clip_release, state), "held", state);
@@ -970,7 +998,7 @@ static zx_value step_cells(zx_value state, zx_value arguments) {
 }
 
 static zx_value step_uri(zx_value state, zx_value arguments) {
-  (void)state;
+  (void)step_of(state);
   (void)arguments;
   return zxv_string("");
 }
@@ -978,7 +1006,7 @@ static zx_value step_uri(zx_value state, zx_value arguments) {
 static zx_value step_release(zx_value state, zx_value arguments) {
   WorkbookStep **step = step_of(state);
   (void)arguments;
-  workbook_step_free(entries[whole(zxv_get(state, zxv_string("book")))].book, *step);
+  workbook_step_free(entries[integer(state, 0)].book, *step);
   *step = NULL;
   return zxv_undefined();
 }
@@ -987,22 +1015,26 @@ static zx_value snapshot(zx_value self, zx_value arguments) {
   Entry *entry = entry_of(self);
   int32_t at = 0;
   (void)arguments;
-  while (at < entry->step_count && entry->steps[at]) {
+  if (!available()) {
+    return zxv_null();
+  }
+  while (at < entry->step_count && entry->steps[at].value) {
     at++;
   }
   if (at == entry->step_count) {
-    WorkbookStep **steps = realloc(entry->steps, ((size_t)at + 1) * sizeof *steps);
+    StepSlot *steps = realloc(entry->steps, ((size_t)at + 1) * sizeof *steps);
     if (!steps) {
       return zxv_null();
     }
     entry->steps = steps;
-    entry->steps[entry->step_count++] = NULL;
+    entry->step_count++;
   }
-  entry->steps[at] = workbook_snapshot(entry->book);
-  if (!entry->steps[at]) {
+  entry->steps[at].value = workbook_snapshot(entry->book);
+  if (!entry->steps[at].value) {
     return zxv_null();
   }
-  zx_value state = held(self, at);
+  entry->steps[at].serial = ++last_serial;
+  zx_value state = held(self, at, last_serial);
   return zxv_record("cells", zxv_bind(step_cells, state), "uri",
                     zxv_bind(step_uri, state), "release", zxv_bind(step_release, state),
                     "held", state);
@@ -1186,6 +1218,10 @@ static void method(zx_value object, const char *name, zx_value function) {
 }
 
 static zx_value document(Workbook *book) {
+  if (!available()) {
+    workbook_free(book);
+    return zxv_null();
+  }
   int32_t at = 0;
   while (at < entry_count && entries[at].book) {
     at++;
@@ -1201,7 +1237,8 @@ static zx_value document(Workbook *book) {
   }
   memset(&entries[at], 0, sizeof entries[at]);
   entries[at].book = book;
-  zx_value self = zxv_number(at);
+  entries[at].serial = ++last_serial;
+  zx_value self = zxv_list(zxv_number(at), zxv_number(last_serial));
   zx_value object = zxv_object();
   method(object, "free", zxv_bind(close_book, self));
   method(object, "revision", zxv_bind(revision, self));

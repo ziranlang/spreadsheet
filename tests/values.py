@@ -94,8 +94,8 @@ function calculate(cases: string): void {
 function save(name: string, bytes: Uint8Array): void {
   const book = openWorkbook(bytes, name);
   for (const kind of ["gnumeric", "ods"]) {
-    const saved = book.fileBytes("x." + kind)!;
-    lines.push(kind + " " + saved.length + " " + sumOf(saved));
+    const saved = book.fileBytes("x." + kind);
+    lines.push(kind + " " + (saved === null ? "0 1" : saved.length + " " + sumOf(saved)));
   }
 }
 

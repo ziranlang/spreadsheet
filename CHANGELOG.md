@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep closed workbooks, discarded undo steps and old copies from changing their replacements.
+
 - Write standard Gnumeric XML without a false application version and refuse saves that need private extensions.
 
 - Save fixed-layout XLSX pivots with current records, including after ODS saves.
