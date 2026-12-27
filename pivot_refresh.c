@@ -458,10 +458,10 @@ static bool insert_detail(Workbook *book, Pivot *p, const Pivot *old, bool col,
   int n = axis->entries.count, fields = axis->fields.count;
   int *end = col ? &p->area.right : &p->area.bottom;
   int start = col ? p->area.left : p->area.top;
-  if (axis->measures || !fields ||
+  int lanes = col ? p->rows.offset : p->columns.offset;
+  if (axis->measures || !fields || !lanes ||
       *end + 1 >= (col ? WORKBOOK_COLUMNS : WORKBOOK_ROWS) ||
-      *end + 1 - start != axis->offset + n ||
-      (col ? p->rows.offset : p->columns.offset) != 1) {
+      *end + 1 - start != axis->offset + n) {
     return false;
   }
   int at = -1;
@@ -532,40 +532,58 @@ static bool room_for_layout(Workbook *book, int at, const Pivot *old, const Pivo
   return true;
 }
 
+static Value detail_label(const Pivot *p, const Axis *axis, const Entry *entry) {
+  int last = axis->fields.count - 1;
+  const Field *field = &AT(p->fields, Field, AT(axis->fields, int, last));
+  Item item = AT(field->items, Item, AT(entry->indices, int, last));
+  Value v = AT(field->values, Value, item.index);
+  if (item.caption) {
+    v.kind = FORMULA_TEXT;
+    v.as.text = item.caption;
+    v.length = strlen(item.caption);
+  }
+  return v;
+}
+
+/* Shift from the far end so the originals are still available. Field headers
+ * above the column labels stay fixed. An inserted sibling has a new innermost
+ * caption. Repeat outer labels only where the preceding siblings repeat them. */
 static void move_labels(Workbook *book, Sheet *sheet, int at, const Pivot *p,
                         const Axis *axis, const Axis *base, bool col) {
+  int lanes = col ? p->rows.offset : p->columns.offset;
+  int first = lanes > axis->fields.count ? lanes - axis->fields.count : 0;
   int j = base->entries.count - 1;
   for (int i = axis->entries.count - 1; i > j && !book->failed; i--) {
     const Entry *e = &AT(axis->entries, Entry, i);
-    int r = p->area.top, c = p->area.left;
-    if (col) {
-      c += axis->offset + i;
-    } else {
-      r += axis->offset + i;
-    }
-    Value v = empty_value();
-    if (j >= 0 && e->indices.data == AT(base->entries, Entry, j).indices.data) {
-      Cell *from =
-          workbook_find(&sheet->cells, r - (col ? 0 : i - j), c - (col ? i - j : 0));
-      if (from) {
-        v = from->value;
+    const Entry *original = &AT(base->entries, Entry, j);
+    bool moved = e->indices.data == original->indices.data;
+    const Entry *prev = j > 0 ? original - 1 : NULL;
+    bool repeat = !moved && prev && !prev->subtotal && !prev->grand;
+    for (int lane = first; lane < lanes && !book->failed; lane++) {
+      int r = p->area.top + (col ? lane : axis->offset + i);
+      int c = p->area.left + (col ? axis->offset + i : lane);
+      Value v = empty_value();
+      if (!moved && lane == lanes - 1) {
+        v = detail_label(p, axis, e);
+      } else {
+        int field = lane - first;
+        repeat = repeat && AT(prev->indices, int, field) == AT(e->indices, int, field);
+        if (moved || repeat) {
+          Cell *from = workbook_find(&sheet->cells, r - (col ? 0 : i - j),
+                                     c - (col ? i - j : 0));
+          if (from) {
+            v = from->value;
+          }
+        }
       }
+      Cell *cell =
+          v.kind == FORMULA_EMPTY ? NULL : workbook_new_cell(book, &v, NULL, NULL);
+      if (!book->failed && workbook_store(book, &sheet->cells, r, c, cell)) {
+        workbook_touch(book, at, r, c);
+      }
+    }
+    if (moved) {
       j--;
-    } else {
-      int last = axis->fields.count - 1;
-      Field *field = &AT(p->fields, Field, AT(axis->fields, int, last));
-      Item item = AT(field->items, Item, AT(e->indices, int, last));
-      v = AT(field->values, Value, item.index);
-      if (item.caption) {
-        v.kind = FORMULA_TEXT;
-        v.as.text = item.caption;
-        v.length = strlen(item.caption);
-      }
-    }
-    Cell *cell =
-        v.kind == FORMULA_EMPTY ? NULL : workbook_new_cell(book, &v, NULL, NULL);
-    if (!book->failed && workbook_store(book, &sheet->cells, r, c, cell)) {
-      workbook_touch(book, at, r, c);
     }
   }
 }

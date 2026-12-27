@@ -28,18 +28,23 @@ def cell(ref, value):
     return f'<c r="{ref}"><v>{value}</v></c>'
 
 
-def write_report(path):
+def write_report(path, tabular=False):
     spaces = f'xmlns="{SHEET}" xmlns:r="{OFFICE}"'
     grid = [('Channel', 'Online'), (), ('Region', 'Total', 'Orders'), ('First', 10, 1),
             ('Second', 20, 1), ('North total', 30, 2), ('Second', 30, 1),
             ('South total', 30, 1), ('Overall', 60, 3)]
+    if tabular:
+        grid = [grid[0], (), ('Region', 'Month', 'Total', 'Orders'),
+                ('North', 'Jan', 10, 1), ('North', 'Feb', 20, 1),
+                ('North total', None, 30, 2), ('South', 'Feb', 30, 1),
+                ('South total', None, 30, 1), ('Overall', 'All months', 60, 3)]
     source = [('Region', 'Date', 'Sales', 'Channel'), ('North', '2026-01-01', 10, 'Online'),
               ('North', '2026-02-01', 20, 'Online'), ('South', '2026-02-01', 30, 'Online'),
               ('South', '2026-01-01', 50, 'Retail')]
     rows = []
     for i, (args, _) in enumerate(CASES, 1):
-        values = ''.join(cell(f'{c}{i}', v) for columns, data in [('ABC', grid), ('FGHI', source)]
-                         if i <= len(data) for c, v in zip(columns, data[i - 1]))
+        values = ''.join(cell(f'{c}{i}', v) for columns, data in [('ABCD', grid), ('FGHI', source)]
+                         if i <= len(data) for c, v in zip(columns, data[i - 1]) if v is not None)
         rows.append(f'<row r="{i}">{values}<c r="P{i}"><f>GETPIVOTDATA({args})</f></c></row>')
     with zipfile.ZipFile(path, 'w') as out:
         out.writestr('_rels/.rels', relations(('officeDocument', 'xl/workbook.xml')))
@@ -63,7 +68,7 @@ def write_report(path):
             <cacheField name="Channel"><sharedItems><s v="Online"/><s v="Retail"/></sharedItems></cacheField>
           </cacheFields></pivotCacheDefinition>''')
         out.writestr('xl/p.xml', f'''<pivotTableDefinition {spaces} name="Report" cacheId="1" dataCaption="Values">
-          <location ref="A3:C9" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/>
+          <location ref="A3:{"D" if tabular else "C"}9" firstHeaderRow="1" firstDataRow="1" firstDataCol="{2 if tabular else 1}"/>
           <pivotFields count="4">
             <pivotField axis="axisRow"><items><item x="0"/><item x="1"/></items></pivotField>
             <pivotField name="Month" axis="axisRow"><items><item x="0"/><item x="1"/></items></pivotField>
@@ -225,6 +230,29 @@ def check_modes(folder, steps, tool):
     for obstacle in ('A10\tkeep', 'C10\t=1+1', 'A8\t=1+1'):
         verify([], f'set {obstacle}\nset I5\tOnline\nB9\t80\nP10\t#REF!\nB10\t\n' +
                obstacle.replace('=1+1', '2') + '\n')
+
+    # Two row labels, a grouped leaf, and two measures on the other axis.
+    # Inserting before a subtotal must clear its old outer caption and move
+    # both grand-total labels, including a nonempty second lane.
+    write_report(original, tabular=True)
+    verify([], 'set I5\tOnline\nomissions\nA8\t\nB8\tJan\nC8\t50\nD8\t1\n'
+           'A9\tSouth total\nB9\t\nC9\t80\nA10\tOverall\nB10\tAll months\n'
+           'P10\t50\nrefuse xlsx\nundo\nP10\t#REF!\nB9\tAll months\nB10\t\n'
+           'set I5\tOnline\nsave gnumeric\nset H5\t55\nP10\t55\nC9\t85\n'
+           'save ods\nset H5\t65\nP10\t65\nC10\t145\nrefuse xlsx\n')
+    for obstacle in ('B10\tkeep', 'D10\t=1+1', 'B8\t=1+1'):
+        verify([], f'set {obstacle}\nset I5\tOnline\nomissions\tpivotTable\n'
+               'A8\tSouth total\nB9\tAll months\nP10\t#REF!\nC10\t\nrefuse xlsx\n' +
+               obstacle.replace('=1+1', '2') + '\n')
+    # Calc can encode a custom subtotal as default on the axis, with the
+    # actual function on the parent field. It overrides both measures.
+    parent = '<pivotField axis="axisRow"><items><item x="0"/><item x="1"/>'
+    verify([('p', parent, parent + '<item t="avg"/>')],
+           'C6\t25\nD6\t25\nC8\t30\nC9\t80\nD9\t3\nsave gnumeric\nset H3\t50\nC6\t30\n')
+    # Declaring two custom functions but storing just one default entry per
+    # parent is ambiguous. Preserve the original report and refuse Excel edits.
+    verify([('p', parent, parent + '<item t="sum"/><item t="avg"/>')],
+           'C6\t30\nC9\t60\nrefuse xlsx\n', True)
 
     from pivots import write_book
     write_book(original, reverse=True)

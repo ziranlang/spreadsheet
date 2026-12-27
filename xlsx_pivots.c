@@ -205,6 +205,19 @@ static bool read_cache(Package *p, Pivot *table) {
   return !xml->problem && table->fields.count;
 }
 
+/* ECMA-376 ST_ItemType uses different tokens from ST_DataConsolidateFunction. */
+static Aggregate item_function(const char *type) {
+  static const char *const functions[] = {"sum",     "countA", "count",   "avg",
+                                          "min",     "max",    "product", "stdDev",
+                                          "stdDevP", "var",    "varP"};
+  for (int i = SUM; i < UNKNOWN; i++) {
+    if (!strcmp(type, functions[i])) {
+      return i;
+    }
+  }
+  return UNKNOWN;
+}
+
 static bool read_fields(Package *p, Pivot *table) {
   XmlReader *xml = p->xml;
   int n = 0;
@@ -241,6 +254,15 @@ static bool read_fields(Package *p, Pivot *table) {
           return false;
         }
         item->index = index_of(xml, "x", -1);
+        const char *type = xml_get(xml, XML_NONE, "t");
+        if (type && item->index < 0 && strcmp(type, "default")) {
+          Aggregate function = item_function(type);
+          if (function == UNKNOWN) {
+            table->partial |= strcmp(type, "blank") && strcmp(type, "grand");
+          } else if (!add_index(p->book, &field->subtotals, function)) {
+            return false;
+          }
+        }
         table->partial |= item->index >= field->values.count ||
                           xml_true(xml_get(xml, XML_NONE, "f"), false);
         item->caption = label(p, "n");
@@ -281,17 +303,9 @@ static bool read_axis(Package *p, Pivot *table, Axis *axis, bool fields) {
     entry->grand = type && !strcmp(type, "grand");
     entry->skip = type && !strcmp(type, "blank");
     entry->subtotal = type && strcmp(type, "data") && !entry->grand && !entry->skip;
-    /* ECMA-376 ST_ItemType uses different tokens from ST_DataConsolidateFunction. */
     entry->function = UNKNOWN;
     if (entry->subtotal && strcmp(type, "default")) {
-      static const char *const functions[] = {"sum",     "countA", "count",   "avg",
-                                              "min",     "max",    "product", "stdDev",
-                                              "stdDevP", "var",    "varP"};
-      for (int i = SUM; i < UNKNOWN; i++) {
-        if (!strcmp(type, functions[i])) {
-          entry->function = i;
-        }
-      }
+      entry->function = item_function(type);
       table->partial |= entry->function == UNKNOWN;
     }
     entry->measure = index_of(xml, "i", 0);
@@ -316,6 +330,46 @@ static bool read_axis(Package *p, Pivot *table, Axis *axis, bool fields) {
         return false;
       }
     }
+  }
+  return true;
+}
+
+/* Calc writes one default entry per custom subtotal, in the order of the
+ * field's subtotal items. Only resolve a complete run for the same parent.
+ * The sheet's translated captions and cached values are not identifiers. */
+static bool resolve_subtotals(const Pivot *table, Axis *axis) {
+  for (int i = 0; i < axis->entries.count; i++) {
+    Entry *entry = &AT(axis->entries, Entry, i);
+    int depth = entry->indices.count;
+    if (!entry->subtotal || entry->function != UNKNOWN || !depth ||
+        depth > axis->fields.count) {
+      continue;
+    }
+    int f = AT(axis->fields, int, depth - 1);
+    if (f == -2) {
+      continue;
+    }
+    List functions = AT(table->fields, Field, f).subtotals;
+    if (!functions.count) {
+      continue;
+    }
+    int j = 0;
+    for (; i + j < axis->entries.count; j++) {
+      Entry *next = entry + j;
+      if (!next->subtotal || next->function != UNKNOWN ||
+          next->measure != entry->measure || next->indices.count != depth ||
+          memcmp(next->indices.data, entry->indices.data, depth * sizeof(int))) {
+        break;
+      }
+      if (j >= functions.count) {
+        return false;
+      }
+      next->function = AT(functions, int, j);
+    }
+    if (j != functions.count) {
+      return false;
+    }
+    i += j - 1;
   }
   return true;
 }
@@ -362,7 +416,7 @@ static bool complete_axis(Pivot *table, Axis *axis, int extent) {
       }
     }
   }
-  return true;
+  return resolve_subtotals(table, axis);
 }
 
 /* ECMA-376 §18.10 filter, ST_PivotFilterType. Caption operands are

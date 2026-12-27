@@ -4,7 +4,7 @@
 
 - Save fixed-layout XLSX pivots with current records, including after Gnumeric and ODS saves.
 - Keep Excel table growth, structured references and table styling through Gnumeric and ODS saves.
-- Grow pivot layouts into free cells and leave conflicting subtotal intersections blank.
+- Grow pivots with multiple label rows or columns and preserve Calc’s custom subtotals.
 - Save plain XLSX files and preserve external package parts on supported cell edits.
 - Warn about skipped chart extensions, rotated or mirrored pictures, extended rules and broken links.
 - Filter edits by date groups, calendar periods, averages, colors and icons.

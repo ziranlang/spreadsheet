@@ -2,7 +2,9 @@
  *
  *   new                     starts an empty document
  *   open NAME               reads a file next to the steps
- *   save gnumeric|ods       writes the document and reads it back
+ *   save gnumeric|ods       saves and reopens, optionally to a named file after a tab
+ *   omissions<TAB>names    checks active import warnings
+ *   refuse xlsx             checks that an unsafe Excel save returns no bytes
  *   set A1<TAB>=B1+1        types into a cell. The other changes are
  *                           rows|columns AT COUNT, where a negative COUNT deletes,
  *                           rename OLD<TAB>NEW, duplicate NAME<TAB>NEW, drop NAME and
@@ -105,10 +107,18 @@ static bool open_file(State *state, const char *name) {
   return state->book != NULL;
 }
 
-static bool save_file(State *state, const char *format) {
+static bool save_file(State *state, const char *format, const char *name) {
   size_t length = 0;
   unsigned char *bytes = workbook_save(
       state->book, !strcmp(format, "ods") ? WORKBOOK_ODS : WORKBOOK_GNUMERIC, &length);
+  if (bytes && name) {
+    char path[2048];
+    snprintf(path, sizeof path, "%s/%s", state->folder, name);
+    FILE *file = strchr(name, '/') ? NULL : fopen(path, "wb");
+    bool written = file && fwrite(bytes, 1, length, file) == length;
+    free(bytes);
+    return file && !fclose(file) && written && open_file(state, name);
+  }
   close_book(state);
   state->book = bytes ? workbook_open(&host, bytes, length, NULL) : NULL;
   free(bytes);
@@ -262,8 +272,8 @@ static bool refers(State *state, const char *kind, const char *place,
   return true;
 }
 
-static void collect_function(void *state,const char *name,size_t length) {
-  char *list=state;
+static void collect_function(void *state, const char *name, size_t length) {
+  char *list = state;
   size_t used = strlen(list);
   if (used + length + 2 >= LINE) {
     return;
@@ -295,6 +305,11 @@ static bool run_step(State *state, char *line) {
   if (!state->book) {
     return false;
   }
+  if (!strcmp(line, "omissions")) {
+    char list[LINE] = "";
+    workbook_import_omissions(state->book, collect_function, list);
+    return !strcmp(list, value ? value : "");
+  }
   if (!strcmp(line, "unsupported")) {
     char list[LINE] = "";
     return workbook_unsupported_functions(state->book, collect_function, list) &&
@@ -312,7 +327,14 @@ static bool run_step(State *state, char *line) {
   if (!strcmp(line, "text")) {
     return value && compare(state, space, value, true);
   }
-  return !strcmp(line, "save") ? save_file(state, space)
+  if (!strcmp(line, "refuse") && !strcmp(space, "xlsx")) {
+    size_t length = 0;
+    unsigned char *bytes = workbook_save(state->book, WORKBOOK_XLSX, &length);
+    bool refused = !bytes && !length;
+    free(bytes);
+    return refused;
+  }
+  return !strcmp(line, "save") ? save_file(state, space, value)
                                : change(state, line, space, value ? value : "");
 }
 

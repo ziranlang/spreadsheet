@@ -85,8 +85,11 @@ formulas, including `GETPIVOTDATA`. Workbook uses the current worksheet values
 and keeps the original Excel cache XML intact. It handles selected report items,
 grouped months, subtotals and multiple measures. The source and refreshed results
 survive a save and reopen. New detail items can grow into free cells beside an
-existing sibling group with one label lane and no measures on that axis.
-Conflicting subtotal intersections stay blank. Collisions, unsupported layouts,
+existing sibling group on either axis, including reports with several label rows
+or columns. The growing axis cannot contain measures. Matching custom subtotals
+aggregate the source records once. Different explicit functions intersect in a
+blank cell. The importer also reads Calc's ordered field subtotals when the axis
+entries are marked `default`. Collisions, unsupported layouts,
 external or incomplete data and unsupported calculations raise `pivotTable` in
 `importOmissions()`. Check that warning before relying on saved totals.
 
@@ -123,6 +126,10 @@ open documents, among them files made to use up memory. `tests/values.py` runs t
 cases and documents on ZX, as native code and in Chromium and compares every result.
 
 `python3 tests/pivots.py` checks the exported XML, lookups and omission warnings.
+`/usr/bin/python3 tests/pivot_reference.py` uses LibreOffice Calc with Python UNO
+to create and refresh a synthetic XLSX pivot. It checks simultaneous row and
+column growth, subtotal conflicts, blocked edits and undo, then compares the
+full report after reopening ODS in Calc and Gnumeric in `ssconvert`.
 `python3 tests/pivot_reopen.py --engine zx --engine native --engine web` runs the
 public editor API on the same synthetic pivot reports. See the [pivot benchmarks](tests/benchmarks/README.md)
 for timings and the command to reproduce them.

@@ -26,7 +26,7 @@ typedef enum {
 
 typedef struct {
   const char *name, *caption;
-  List values, items;
+  List values, items, subtotals;
   bool page, derived, dimension, statistics;
   int base;
   Grouping group;
