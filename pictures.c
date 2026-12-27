@@ -2,7 +2,7 @@
 
 #include <stdio.h>
 
-/* Pictures inside of documents. Only their kind and size are read here. */
+/* Pictures inside of documents. Compressed picture data stays intact. */
 
 static uint32_t high_first(const unsigned char *bytes, int count) {
   uint32_t value = 0;
@@ -108,6 +108,25 @@ const Picture *picture_add(Workbook *book, Pictures *pictures, const char *name,
                     drawing                ? "GOEmf"
                     : !strcmp(kind, "svg") ? "GOSvg"
                                            : "GOPixbuf");
+  /* GOffice needs explicit intrinsic dimensions even for SVG. Read them
+   * again on ODS import, where only the SVG itself survives. */
+  if (!strcmp(kind, "svg")) {
+    static const XmlSpace spaces[] = {{0}};
+    XmlReader *xml = malloc(sizeof *xml);
+    if (xml) {
+      xml_start(xml, bytes, length, spaces);
+      if (xml_child(xml, 0) && !strcmp(xml->name, "svg")) {
+        double w = xml_number(xml_get(xml, XML_NONE, "width"), 0);
+        double h = xml_number(xml_get(xml, XML_NONE, "height"), 0);
+        if (w > 0 && h > 0 && w <= 1e8 && h <= 1e8) {
+          width = (uint32_t)ceil(w);
+          height = (uint32_t)ceil(h);
+        }
+      }
+      xml_finish(xml);
+      free(xml);
+    }
+  }
   if (width && height) {
     xml_put_integer(out, "width", width);
     xml_put_integer(out, "height", height);
@@ -218,4 +237,83 @@ bool picture_size(const unsigned char *bytes, size_t length, double size[2]) {
   size[0] = width * across;
   size[1] = height * down;
   return true;
+}
+
+/* Gnumeric and ODS both carry SVG. Keep the original compressed pixels inside
+ * the picture, applying source crop, local flips and clockwise rotation in
+ * that order. Only the enclosing sheet rectangle changes. */
+const Picture *picture_transform(Package *package, Pictures *pictures,
+                                 const Shape *shape, Anchor *box, double degrees) {
+  double w = box->width, h = box->height;
+  double across = 1 - shape->cut[2] - shape->cut[3];
+  double down = 1 - shape->cut[0] - shape->cut[1];
+  if (!box->size || w <= 0 || h <= 0 || across <= 0 || down <= 0 ||
+      (shape->form && strcmp(shape->form, "rect"))) {
+    return NULL;
+  }
+  double angle = degrees * (3.141592653589793 / 180);
+  double c = fabs(cos(angle)), s = fabs(sin(angle));
+  if (fabs(degrees) == 90 || fabs(degrees) == 270) {
+    c = 0;
+    s = 1;
+  }
+  double width = w * c + h * s, height = w * s + h * c;
+  if (!isfinite(width + height) || width > 1e8 || height > 1e8) {
+    return NULL;
+  }
+  double left = box->left + (w - width) / 2;
+  double top = box->top + (h - height) / 2;
+  box->left = fmax(0, left);
+  box->top = fmax(0, top);
+  box->width = width + fmin(0, left);
+  box->height = height + fmin(0, top);
+  if (box->width <= 0 || box->height <= 0) {
+    return NULL;
+  }
+  size_t length;
+  unsigned char *bytes = package_read(package, shape->picture, &length);
+  const char *kind = picture_kind_of(bytes, length);
+  if (!kind || (strcmp(kind, "png") && strcmp(kind, "jpeg"))) {
+    free(bytes);
+    return NULL;
+  }
+  XmlText svg = {0};
+  xml_put(&svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+                "xmlns:xlink=\"http://www.w3.org/1999/xlink\"");
+  xml_put_number(&svg, "width", box->width);
+  xml_put_number(&svg, "height", box->height);
+  char x[FORMULA_NUMBER_TEXT], y[FORMULA_NUMBER_TEXT], rotation[FORMULA_NUMBER_TEXT];
+  formula_number_text(box->width - width / 2, x);
+  formula_number_text(box->height - height / 2, y);
+  formula_number_text(degrees, rotation);
+  char transform[3 * FORMULA_NUMBER_TEXT + 64];
+  snprintf(transform, sizeof transform, "translate(%s %s) rotate(%s) scale(%d %d)", x,
+           y, rotation, shape->flip_across ? -1 : 1, shape->flip_down ? -1 : 1);
+  xml_put(&svg, "><g");
+  xml_put_attribute(&svg, "transform", transform);
+  xml_put(&svg, "><clipPath id=\"crop\"><rect");
+  xml_put_number(&svg, "x", -w / 2);
+  xml_put_number(&svg, "y", -h / 2);
+  xml_put_number(&svg, "width", w);
+  xml_put_number(&svg, "height", h);
+  xml_put(&svg,
+          "/></clipPath><image preserveAspectRatio=\"none\" clip-path=\"url(#crop)\"");
+  xml_put_number(&svg, "x", -w / 2 - w * shape->cut[2] / across);
+  xml_put_number(&svg, "y", -h / 2 - h * shape->cut[0] / down);
+  xml_put_number(&svg, "width", w / across);
+  xml_put_number(&svg, "height", h / down);
+  xml_put(&svg, " xlink:href=\"data:image/");
+  xml_put(&svg, kind);
+  xml_put(&svg, ";base64,");
+  put_base64(&svg, bytes, length);
+  free(bytes);
+  xml_put(&svg, "\"/></g></svg>");
+  char name[48];
+  snprintf(name, sizeof name, "transform/%d.svg", (int)pictures->count);
+  const Picture *result =
+      svg.failed ? NULL
+                 : picture_add(package->book, pictures, name,
+                               (const unsigned char *)svg.text, svg.length);
+  xml_free(&svg);
+  return result;
 }

@@ -192,20 +192,32 @@ static void read_line(Input *in, Shape *shape) {
  * Child coordinates stay in EMUs until mapped into sheet points. */
 typedef struct {
   double x, y, w, h, child_x, child_y, child_w, child_h;
+  double degrees;
   bool offset, extent, origin, flip_x, flip_y, unsupported, linked;
 } Transform;
 
 static void read_transform(Input *in, Transform *t) {
   XmlReader *xml = in->xml;
   int depth = xml->depth;
-  t->flip_x = xml_true(attribute(xml, "flipH"), false);
-  t->flip_y = xml_true(attribute(xml, "flipV"), false);
-  int64_t rotation = xml_integer(attribute(xml, "rot"), 0) % 21600000;
+  const char *horizontal = attribute(xml, "flipH"), *vertical = attribute(xml, "flipV");
+  t->flip_x = xml_true(horizontal, false);
+  t->flip_y = xml_true(vertical, false);
+  if ((horizontal && !t->flip_x && strcmp(horizontal, "0") &&
+       strcmp(horizontal, "false")) ||
+      (vertical && !t->flip_y && strcmp(vertical, "0") && strcmp(vertical, "false"))) {
+    t->unsupported = true;
+  }
+  const char *angle = attribute(xml, "rot");
+  int64_t rotation = angle ? xml_integer(angle, INT64_MIN) : 0;
+  if (rotation < INT32_MIN || rotation > INT32_MAX) {
+    t->unsupported = true;
+  }
+  rotation %= 21600000;
   if (rotation == 10800000 || rotation == -10800000) {
     t->flip_x = !t->flip_x;
     t->flip_y = !t->flip_y;
-  } else if (rotation) {
-    t->unsupported = true;
+  } else {
+    t->degrees = rotation / 60000.0;
   }
   while (xml_child(xml, depth)) {
     bool size = in_drawing(in, "ext") || in_drawing(in, "chExt");
@@ -219,6 +231,7 @@ static void read_transform(Input *in, Transform *t) {
       t->y = b;
     } else if (in_drawing(in, "ext")) {
       t->extent = a >= 0 && b >= 0;
+      t->unsupported |= !t->extent;
       t->w = a;
       t->h = b;
     } else if (in_drawing(in, "chOff")) {
@@ -297,10 +310,15 @@ static void read_content(Input *in, Shape *shape, Transform *t) {
       if (link && (embed || !shape->picture)) {
         in->book->xlsx_omissions |= OMIT_LINKED_IMAGE;
       }
+    } else if (in_drawing(in, "tile")) {
+      t->unsupported = true;
     } else if (in_drawing(in, "srcRect")) {
       static const char *const sides[4] = {"t", "b", "l", "r"};
       for (int at = 0; at < 4; at++) {
-        shape->cut[at] = (double)xml_integer(attribute(in->xml, sides[at]), 0) / 100000;
+        const char *side = attribute(in->xml, sides[at]);
+        int64_t value = side ? xml_integer(side, INT64_MIN) : 0;
+        t->unsupported |= value < INT32_MIN || value > INT32_MAX;
+        shape->cut[at] = (double)value / 100000;
       }
     } else if (xml_is(in->xml, CHART_EX, "chart")) {
       in->book->xlsx_omissions |= OMIT_CHART;
@@ -346,6 +364,24 @@ static bool is_object(Input *in) {
          in_place(in, "graphicFrame");
 }
 
+static void anchor_box(Input *in, const Anchor *anchor, Transform *t) {
+  t->x = anchor->left;
+  t->y = anchor->top;
+  if (anchor->from) {
+    t->x += workbook_distance(in->book, in->sheet, false, 0, anchor->column);
+    t->y += workbook_distance(in->book, in->sheet, true, 0, anchor->row);
+  }
+  t->w = anchor->to
+             ? workbook_distance(in->book, in->sheet, false, 0, anchor->last_column) +
+                   anchor->right - t->x
+             : anchor->width;
+  t->h = anchor->to
+             ? workbook_distance(in->book, in->sheet, true, 0, anchor->last_row) +
+                   anchor->bottom - t->y
+             : anchor->height;
+  t->offset = t->extent = anchor->size || (anchor->from && anchor->to);
+}
+
 static void read_object(Input *in, const Anchor *anchor, const Mapping *parent) {
   Shape shape = {0};
   Transform t = {0};
@@ -363,21 +399,33 @@ static void read_object(Input *in, const Anchor *anchor, const Mapping *parent) 
     shape.flip_across = signbit(box.sx);
     shape.flip_down = signbit(box.sy);
     anchor = &child;
-    if (!t.offset || !t.extent || t.unsupported ||
+    if (!t.offset || !t.extent || t.unsupported || (!picture && t.degrees) ||
         !isfinite(child.left + child.top + child.width + child.height)) {
       anchor = NULL;
     }
   }
-  /* A picture has no direction field. A reflected or rotated bitmap
-   * would display different content, even with the correct anchor. */
-  if (picture && (t.unsupported || shape.flip_across || shape.flip_down)) {
-    in->book->xlsx_omissions |= OMIT_PICTURE_TRANSFORM;
+  bool transformed = picture && (t.degrees || shape.flip_across || shape.flip_down);
+  if (picture && t.unsupported) {
     anchor = NULL;
+  } else if (transformed && anchor && shape.picture) {
+    // A reflection outside a rotation reverses the sense of that rotation.
+    if (parent && (signbit(parent->sx) != signbit(parent->sy))) {
+      t.degrees = -t.degrees;
+    }
+    anchor_box(in, anchor, &t);
+    child = (Anchor){
+        .size = t.extent, .left = t.x, .top = t.y, .width = t.w, .height = t.h};
+    shape.rendered =
+        picture_transform(in->package, in->pictures, &shape, &child, t.degrees);
+    anchor = shape.rendered ? &child : NULL;
   }
   if (anchor && (!picture || shape.picture)) {
     shape_add(in->package, in->sheet, in->objects, in->pictures, &shape, anchor);
   }
   if (before == in->objects->count) {
+    if (picture && (transformed || t.unsupported)) {
+      in->book->xlsx_omissions |= OMIT_PICTURE_TRANSFORM;
+    }
     if (parent) {
       in->book->xlsx_omissions |= OMIT_GROUP;
     }
@@ -402,23 +450,9 @@ static void read_group(Input *in, const Mapping *parent, const Anchor *anchor) {
         }
       }
       if (anchor) {
-        t.x = anchor->left;
-        t.y = anchor->top;
-        if (anchor->from) {
-          t.x += workbook_distance(in->book, in->sheet, false, 0, anchor->column);
-          t.y += workbook_distance(in->book, in->sheet, true, 0, anchor->row);
-        }
-        t.w = anchor->to ? workbook_distance(in->book, in->sheet, false, 0,
-                                             anchor->last_column) +
-                               anchor->right - t.x
-                         : anchor->width;
-        t.h = anchor->to
-                  ? workbook_distance(in->book, in->sheet, true, 0, anchor->last_row) +
-                        anchor->bottom - t.y
-                  : anchor->height;
-        t.offset = t.extent = anchor->size || (anchor->from && anchor->to);
+        anchor_box(in, anchor, &t);
       }
-      valid = t.offset && t.extent && t.origin && !t.unsupported && t.child_w > 0 &&
+      valid = t.offset && t.extent && t.origin && !t.unsupported && !t.degrees && t.child_w > 0 &&
               t.child_h > 0 && t.w > 0 && t.h > 0;
       if (valid) {
         map = rectangle(parent, &t);

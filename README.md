@@ -110,7 +110,10 @@ that other editors may drop. Unsupported Excel rules still raise import warnings
 Grouped dates, calendar periods, averages, icon and color filters use Workbook
 extensions in both save formats. Relative periods require the host clock. Long filter lists and mixed blank selections use native ODS conditions and a
 Gnumeric extension. Nested drawing groups are flattened. Linked pictures resolve
-only inside the package. External links, unsupported transforms, newer chart kinds
+only inside the package. Excel rotations and reflections of rectangular PNG and
+JPEG pictures use self-contained SVG in Gnumeric and ODS. The original compressed
+pixels stay intact. The transformed picture is a single graphic after conversion.
+External links, unsupported transforms, newer chart kinds
 and unsupported filter criteria still raise warnings. OpenDocument has
 no place for some looks of `.gnumeric` files, such as a distributed alignment.
 

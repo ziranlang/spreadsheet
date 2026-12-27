@@ -6,7 +6,8 @@
 - Keep Excel table growth, structured references and table styling through Gnumeric and ODS saves.
 - Grow pivots with multiple label rows or columns and preserve Calc’s custom subtotals.
 - Save plain XLSX files and preserve external package parts on supported cell edits.
-- Warn about skipped chart extensions, rotated or mirrored pictures, extended rules and broken links.
+- Keep rotated and mirrored Excel PNG and JPEG pictures in Gnumeric and ODS.
+- Warn about skipped chart extensions, unsupported pictures, extended rules and broken links.
 - Filter edits by date groups, calendar periods, averages, colors and icons.
 - Refresh pivot percentages, cumulative totals, simultaneous measures and calendar filters.
 - Recalculate formula thresholds for conditional colors, bars and icons.

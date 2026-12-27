@@ -17,14 +17,14 @@ def pixel():
             + chunk(b'IDAT', zlib.compress(b'\0\xff\0\0')) + chunk(b'IEND', b''))
 
 
-def document(path, drawing, plots=""):
+def document(path, drawing, plots="", media=None):
     spaces = f'xmlns="{SHEET}" xmlns:r="{OFFICE}"'
     with zipfile.ZipFile(path, 'w') as out:
         out.writestr('_rels/.rels', relations(('officeDocument', 'xl/workbook.xml')))
         out.writestr('xl/workbook.xml', f'<workbook {spaces}><bookViews><workbookView/></bookViews><sheets>'
                      '<sheet name="S" sheetId="1" r:id="r1"/></sheets></workbook>')
         out.writestr('xl/_rels/workbook.xml.rels', relations(('worksheet', 's.xml')))
-        out.writestr('xl/s.xml', f'<worksheet {spaces}><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetData/><drawing r:id="r1"/></worksheet>')
+        out.writestr('xl/s.xml', f'<worksheet {spaces}><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetData><row r="12"><c r="F12"><v>1</v></c></row></sheetData><drawing r:id="r1"/></worksheet>')
         out.writestr('xl/_rels/s.xml.rels', relations(('drawing', 'drawing.xml')))
         out.writestr('xl/drawing.xml',
                      '<wsDr xmlns="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
@@ -36,7 +36,7 @@ def document(path, drawing, plots=""):
         out.writestr('xl/chart.xml', '<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart">'
                      f'<chart><plotArea>{plots}</plotArea></chart></chartSpace>')
         out.writestr('xl/_rels/drawing.xml.rels', links.replace('Id="r2"', 'Id="r2" TargetMode="External"'))
-        out.writestr('xl/media/pixel.png', pixel())
+        out.writestr('xl/media/pixel.png', media if media is not None else pixel())
 
 
 def anchor(x, y, w, h, content):
@@ -103,6 +103,8 @@ def check(tool, path):
         return picture('r:embed="r1"').replace('<spPr>', f'<spPr><a:xfrm {attrs}/>')
 
     for attrs in ('flipH="1"', 'flipV="true"', 'rot="5400000"', 'rot="-10800000"'):
+        assert b'image-type="svg"' in read(transformed(attrs))[0]
+    for attrs in ('rot="bad"', 'flipH="bad"', 'rot="2147483648"'):
         assert not read(transformed(attrs), b'pictureTransform\n')
     assert read(transformed('rot="10800000" flipH="1" flipV="1"')) == image
     assert read(picture('r:link="r1"')) == image

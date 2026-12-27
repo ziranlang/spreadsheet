@@ -331,6 +331,7 @@ typedef struct {
  * package. Zero colors stand for the usual ones. */
 typedef struct {
   const char *name, *form, *picture, *chart;
+  const Picture *rendered;
   /* An element of a .gnumeric file without its place. */
   const char *element;
   /* A control of a form: its kind, value, label, source and other attributes. */
@@ -342,6 +343,9 @@ typedef struct {
   double width;
   XmlText text;
 } Shape;
+
+const Picture *picture_transform(Package *package, Pictures *pictures,
+                                 const Shape *shape, Anchor *box, double degrees);
 
 /* The row or column that lies so many points from the start of a sheet, and how much of
  * it comes before that. */

@@ -139,6 +139,10 @@ static void put_looks(XmlText *out, const Shape *shape, bool line) {
 static bool put_picture(Package *package, Pictures *pictures, XmlText *out,
                         const Shape *shape, const char *place) {
   size_t length;
+  if (shape->rendered) {
+    picture_put(out, shape->rendered, place, (double[4]){0});
+    return true;
+  }
   const char *word = strrchr(shape->picture, '/');
   unsigned char *bytes = package_read(package, shape->picture, &length);
   double cut[4], size[2];
