@@ -1,5 +1,4 @@
 """Check GETPIVOTDATA against saved pivot results in tiny XLSX packages."""
-import gzip
 import pathlib
 import subprocess
 import tempfile
@@ -118,14 +117,12 @@ def write_book(path, reverse, records=None, source_sheet="S", subtotal="sum", re
 NS = '{https://ziran-lang.org/spreadsheet/pivots/1}'
 
 
-def verify_parts(tool, path, fmt):
-    saved = path.with_suffix('.' + fmt)
-    subprocess.run([tool, path, saved, fmt], check=True, stdout=subprocess.DEVNULL)
-    if fmt == 'gnumeric':
-        xml = gzip.decompress(saved.read_bytes())
-    else:
-        with zipfile.ZipFile(saved) as package:
-            xml = package.read('content.xml')
+def verify_parts(tool, path):
+    assert subprocess.check_output([tool, path, '--refuse-gnumeric']) == b'refused gnumeric\n'
+    saved = path.with_suffix('.ods')
+    subprocess.run([tool, path, saved, 'ods'], check=True, stdout=subprocess.DEVNULL)
+    with zipfile.ZipFile(saved) as package:
+        xml = package.read('content.xml')
     tables = ET.fromstring(xml).findall(f'.//{NS}pivot')
     assert [t.get('ref') for t in tables] == ['F1:I4', 'A1:D4']
     with zipfile.ZipFile(path) as source:
@@ -142,14 +139,21 @@ def verify_parts(tool, path, fmt):
 def check_damaged(tool, steps, saved):
     # Corrupt only the first definition in save order. The second must remain
     # usable without guessing a new layout from the damaged table's cells.
-    xml = gzip.decompress(saved.read_bytes())
+    with zipfile.ZipFile(saved) as package:
+        xml = package.read('content.xml')
+
+    def write_changed(target, data):
+        with zipfile.ZipFile(saved) as src, zipfile.ZipFile(target, 'w') as out:
+            for name in src.namelist():
+                out.writestr(name, data if name == 'content.xml' else src.read(name))
+
     for before, after in [(b'ref="F1:I4"', b'ref="F1:I3"'),
                           (b'&lt;field x="0"', b'&lt;field x="999"'),
                           (b'&lt;pivotTableDefinition ', b'&lt;other ')]:
         changed = xml.replace(before, after, 1)
         assert changed != xml
-        damaged = saved.with_name('damaged.gnumeric')
-        damaged.write_bytes(gzip.compress(changed))
+        damaged = saved.with_name('damaged.ods')
+        write_changed(damaged, changed)
         assert subprocess.check_output([tool, damaged, '--omissions']) == b'pivotTable\n'
         script = damaged.with_suffix('.txt')
         script.write_text(f'open {damaged.name}\nP6\t#REF!\nP1\t100\nsave ods\n'
@@ -163,8 +167,8 @@ def check_damaged(tool, steps, saved):
                           (b'subtotal="sum"', b'subtotal="sum" showDataAs="percent"')]:
         changed = xml.replace(before, after, 1)
         assert changed != xml
-        damaged = saved.with_name('partial.gnumeric')
-        damaged.write_bytes(gzip.compress(changed))
+        damaged = saved.with_name('partial.ods')
+        write_changed(damaged, changed)
         assert subprocess.check_output([tool, damaged, '--omissions']) == b'pivotTable\n'
         script = damaged.with_suffix('.txt')
         script.write_text(f'open {damaged.name}\nset X3\t999\nI4\t1000\nset T3\t35\nP1\t115\n'
@@ -174,8 +178,7 @@ def check_damaged(tool, steps, saved):
 
 def check_refresh(steps, path):
     script = path.with_suffix('.txt')
-    for fmt, other in [('ods', 'gnumeric'), ('gnumeric', 'ods')]:
-        script.write_text(f"""open {path.name}
+    script.write_text(f"""open {path.name}
 set Q1	=D4*2
 Q1	200
 set T3	37
@@ -203,7 +206,8 @@ set T3	=Q2+7
 P1	87
 set Q2	30
 P1	117
-save {fmt}
+refuse gnumeric
+save ods
 P1	117
 Q1	234
 T3	37
@@ -233,7 +237,7 @@ Copy!P1	92
 P1	127
 rename S	Data
 rows 1 2
-save {other}
+save ods
 Data!P3	127
 set Data!T5	17
 Data!P3	97
@@ -242,7 +246,7 @@ set Copy!T3	24
 Copy!P1	104
 Data!P3	97
 """)
-        subprocess.run([steps, script], check=True)
+    subprocess.run([steps, script], check=True)
 
 
 def check_sources(tool, steps, folder):
@@ -266,7 +270,8 @@ P1	109
 Other!P1	109
 drop Records
 duplicate S	Records
-save gnumeric
+refuse gnumeric
+save ods
 set Records!T3	99
 P1	109
 Other!P1	109
@@ -274,7 +279,7 @@ Other!P1	109
     subprocess.run([steps, script], check=True)
     for options in [dict(source_sheet='Missing'), dict(subtotal='other')]:
         write_book(path, False, **options)
-        for doc in [path, verify_parts(tool, path, 'gnumeric'), verify_parts(tool, path, 'ods')]:
+        for doc in [path, verify_parts(tool, path)]:
             assert subprocess.check_output([tool, doc, '--omissions']) == b'pivotTable\n'
     # Source data after the edit is 10, 20, 30, 20. Check the aggregates
     # against direct arithmetic, including sample and population divisors.
@@ -317,25 +322,26 @@ P6	1000
             warnings = subprocess.check_output([tool, path, '--omissions'], text=True).splitlines()
             assert warnings == [], (path.name, warnings)
             checks = ''.join(f'P{n}\t{value}\n' for n, (_, value) in enumerate(CASES, 1))
-            for fmt, other in [('ods', 'gnumeric'), ('gnumeric', 'ods')]:
-                saved = verify_parts(tool, path, fmt)
-                assert subprocess.check_output([tool, saved, '--omissions']) == b''
-                script.write_text(f'open {saved.name}\n' + checks + f"""set D4	120
+            saved = verify_parts(tool, path)
+            assert subprocess.check_output([tool, saved, '--omissions']) == b''
+            script.write_text(f'open {saved.name}\n' + checks + f"""set D4	120
 P1	120
 P6	1000
 undo
 set C2	47
 P5	47
-save {fmt}
+refuse gnumeric
+save ods
 P5	47
 duplicate S	Copy
 set Copy!I4	999
-save {other}
+save ods
 Copy!P6	999
 Copy!P14	999
 P6	1000
 rows 1 2
-save {fmt}
+refuse gnumeric
+save ods
 P3	100
 P7	47
 set D6	123
@@ -343,12 +349,12 @@ P3	123
 undo
 P3	100
 columns 2 -1
-save {other}
+save ods
 O3	#REF!
 O8	1000
 Copy!P1	100
 """)
-                subprocess.run([steps, script], check=True)
+            subprocess.run([steps, script], check=True)
             output = subprocess.check_output([tool, path], text=True)
             results = {}
             for line in output.splitlines():
@@ -359,14 +365,14 @@ Copy!P1	100
             for row, (args, expected) in enumerate(CASES):
                 assert results.get(row) == expected, (path.name, args, results.get(row), expected)
 
-        check_damaged(tool, steps, path.with_suffix('.gnumeric'))
+        check_damaged(tool, steps, path.with_suffix('.ods'))
         check_report(pathlib.Path(directory), steps)
         check_modes(pathlib.Path(directory), steps, tool)
         check_sources(tool, steps, pathlib.Path(directory))
         for problem in ('missing', 'short', 'external'):
             path = pathlib.Path(directory) / f'{problem}.xlsx'
             write_book(path, False, problem)
-            for doc in [path, verify_parts(tool, path, 'gnumeric'), verify_parts(tool, path, 'ods')]:
+            for doc in [path, verify_parts(tool, path)]:
                 assert subprocess.check_output([tool, doc, '--omissions'], text=True) == 'pivotTable\n'
 
 

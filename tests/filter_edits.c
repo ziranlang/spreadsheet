@@ -51,6 +51,10 @@ int main(int argc, char **argv) {
   check(book, mode);
   for (int format = WORKBOOK_GNUMERIC; format <= WORKBOOK_ODS; format++) {
     unsigned char *saved = workbook_save(book, format, &n);
+    if (format == WORKBOOK_GNUMERIC && mode == 0) {
+      assert(!saved && !n);
+      continue;
+    }
     assert(saved);
     Workbook *copy = workbook_open(NULL, saved, n, &problem);
     free(saved);

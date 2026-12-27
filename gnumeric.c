@@ -1615,44 +1615,20 @@ static int32_t *number_place(Numbers *numbers, const Formula *formula) {
   return &numbers->ids[at];
 }
 
-static void put_result(XmlText *out, const Saved *saved) {
-  XmlText text = {NULL, 0, 0, false};
-  const Value *value = &saved->value;
-  char word[FORMULA_NUMBER_TEXT + 24];
-  if (value->kind == FORMULA_NUMBER) {
-    formula_number_text(value->as.number, word);
-    xml_put(&text, "40:");
-    xml_put(&text, word);
-  } else if (value->kind == FORMULA_LOGICAL) {
-    xml_put(&text, value->as.logical ? "20:TRUE" : "20:FALSE");
-  } else if (value->kind == FORMULA_ERROR) {
-    xml_put(&text, "50:");
-    xml_put(&text, formula_error_text(value->error));
-  } else {
-    xml_put(&text, "60:");
-    xml_put_bytes(&text, value->as.text, value->length);
-  }
-  xml_put_attribute(out, "Result", text.text ? text.text : "");
-  snprintf(word, sizeof word, "%08x%08x", (unsigned)(saved->inputs >> 32),
-           (unsigned)(saved->inputs & 0xffffffffu));
-  xml_put_attribute(out, "ResultInputs", word);
-  out->failed = out->failed || text.failed;
-  xml_free(&text);
-}
-
 static void put_cell(Workbook *book, XmlText *out, const Cell *cell, int32_t at,
                      int32_t row, int32_t column, Numbers *numbers) {
   if (cell->part && (cell->part->row || cell->part->column)) {
     return;
   }
-  const Saved *saved = NULL;
   xml_put(out, "<gnm:Cell");
   xml_put_integer(out, "Row", row);
   xml_put_integer(out, "Col", column);
   if (cell->formula) {
-    saved = cell->saved ? workbook_shown_result(book, at, row, column) : NULL;
-    if (saved) {
-      put_result(out, saved);
+    /* Gnumeric stores the expression. Refuse to discard a result that the
+     * formula engine still needs from an imported file. */
+    if (cell->saved && workbook_shown_result(book, at, row, column)) {
+      out->failed = true;
+      return;
     }
     int32_t *id = NULL;
     if (cell->part) {
@@ -1704,24 +1680,6 @@ static void put_cell(Workbook *book, XmlText *out, const Cell *cell, int32_t at,
     xml_put_text(out, cell->value.as.text, cell->value.length);
   }
   xml_put(out, "</gnm:Cell>\n");
-  if (saved && cell->part) {
-    /* Validate dependencies once for the whole array, at the origin. */
-    WorkbookArea area = {row, column, row + cell->part->rows - 1,
-                         column + cell->part->columns - 1};
-    Cursor members = workbook_cursor(&book->sheets[at]->cells, &area);
-    for (const Cell *item; (item = workbook_next(&members)) && !out->failed;) {
-      if (item == cell || !item->part || !item->saved ||
-          members.row - item->part->row != row ||
-          members.column - item->part->column != column) {
-        continue;
-      }
-      xml_put(out, "<gnm:ArrayResult");
-      xml_put_integer(out, "Row", members.row);
-      xml_put_integer(out, "Col", members.column);
-      put_result(out, item->saved);
-      xml_put(out, "/>\n");
-    }
-  }
 }
 
 static void put_names(Workbook *book, XmlText *out, int32_t home) {
@@ -1800,9 +1758,6 @@ static bool put_sheet(Workbook *book, XmlText *out, int32_t index, Numbers *numb
     put_cell(book, out, cell, index, cursor.row, cursor.column, numbers);
   }
   xml_put(out, "</gnm:Cells>\n");
-  put_visuals(out, sheet);
-  put_pivots(out, sheet);
-  put_tables(out, book, sheet);
   if (sheet->merges && sheet->merges->count) {
     xml_put(out, "<gnm:MergedRegions>");
     for (int32_t at = 0; at < sheet->merges->count; at++) {
@@ -1817,9 +1772,54 @@ static bool put_sheet(Workbook *book, XmlText *out, int32_t index, Numbers *numb
   return !out->failed;
 }
 
+/* xml_copy normalizes known prefixes. Inspect only retained markup that
+ * could contain an extension, never the displayed text of a cell. */
+static bool standard_markup(Workbook *book, const char *text) {
+  if (!text || (!strstr(text, "zf:") && !strstr(text, "zt:") && !strstr(text, "zp:") &&
+                !strstr(text, "zv:") && !strstr(text, "Ziran"))) {
+    return true;
+  }
+  XmlReader *reader = workbook_obtain(book, sizeof *reader);
+  if (!reader) return false;
+  XmlText store = {0};
+  gnumeric_open(reader, &store, text);
+  bool standard = !store.failed;
+  XmlEvent event;
+  while (standard && (event = xml_next(reader)) != XML_END && event != XML_FAILED) {
+    if (event != XML_OPEN) continue;
+    if (reader->space >= PIVOT_XML && reader->space <= TABLE_XML) standard = false;
+    for (int i = 0; i < reader->attribute_count; i++) {
+      int space = reader->attributes[i].space;
+      if (space >= PIVOT_XML && space <= TABLE_XML) standard = false;
+    }
+    if (xml_is(reader, XML_NONE, "GogObject")) {
+      const char *type = xml_get(reader, XML_NONE, "type");
+      if (type && !strncmp(type, "Ziran", 5)) standard = false;
+    }
+  }
+  standard = standard && !reader->problem;
+  xml_finish(reader);
+  xml_free(&store);
+  free(reader);
+  return standard;
+}
+
 bool workbook_write_gnumeric(Workbook *book, XmlText *out) {
-  Numbers numbers = {NULL, NULL, 16, 0};
+  /* The reader also recognizes old private markup. Never put it in a
+   * .gnumeric file or silently flatten a live relationship to its values. */
   book->failed = false;
+  if (!standard_markup(book, book->before) || !standard_markup(book, book->after)) return false;
+  for (int32_t i = 0; i < book->sheet_count; i++) {
+    const Sheet *sheet = book->sheets[i];
+    if (sheet->visuals || sheet->pivots || sheet->incomplete_pivots || sheet->tables ||
+        !standard_markup(book, sheet->before) || !standard_markup(book, sheet->after)) {
+      return false;
+    }
+    for (int32_t j = 0; sheet->objects && j < sheet->objects->count; j++) {
+      if (!standard_markup(book, sheet->objects->items[j].element)) return false;
+    }
+  }
+  Numbers numbers = {NULL, NULL, 16, 0};
   while (numbers.room < 2 * workbook_cell_count(book)) {
     numbers.room *= 2;
   }
@@ -1829,7 +1829,7 @@ bool workbook_write_gnumeric(Workbook *book, XmlText *out) {
                "<gnm:Workbook");
   for (const XmlSpace *space = gnumeric_spaces; space->address; space++) {
     if (space == gnumeric_spaces ||
-        (space->number != GNUMERIC && space->number != VISUAL_XML && space->number != PIVOT_XML)) {
+        (space->number >= OFFICE && space->number <= OPEN_OFFICE)) {
       xml_put(out, " xmlns:");
       xml_put(out, space->prefix);
       xml_put(out, "=\"");
@@ -1837,9 +1837,9 @@ bool workbook_write_gnumeric(Workbook *book, XmlText *out) {
       xml_put(out, "\"");
     }
   }
-  xml_put(out,
-          ">\n"
-          "<gnm:Version Epoch=\"1\" Major=\"12\" Minor=\"57\" Full=\"1.12.57\"/>\n");
+  /* The namespace identifies the XML format. Version identifies Gnumeric
+   * itself, which did not produce this file. */
+  xml_put(out, ">\n");
   xml_put(out, book->before ? book->before : "");
   if (book->from_1904) {
     xml_put(out, "<gnm:DateConvention>1904</gnm:DateConvention>\n");

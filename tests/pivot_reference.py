@@ -75,8 +75,7 @@ def reference(desktop, folder):
     text += ('set A7\tNorth\nset D4\tSpring\n' + paste + 'A8\tNorth\nE4\tSpring\n'
              'B8\tC\nE5\tSep\nI12\t160\nundo\nundo\nundo\nH11\t160\nI12\t\n')
     text += paste + 'omissions\nrefuse xlsx\n'
-    for fmt in ('ods', 'gnumeric'):
-        text += (f'save {fmt}\tresult.{fmt}\nomissions\nrefuse xlsx\n'
+    text += ('refuse gnumeric\nsave ods\tresult.ods\nomissions\nrefuse xlsx\n'
                  'set V6\t70\nF9\t170\nG9\t\nF10\t\nG10\t34\nH11\t70\nI12\t170\n'
                  'undo\nI12\t160\n')
     script.write_text(text)
@@ -88,7 +87,7 @@ def reference(desktop, folder):
     for i, row in enumerate(expected):
         assert actual[i] == row, (i + 3, actual[i], row)
     csv_path = folder / 'reopened.csv'
-    subprocess.run(['ssconvert', folder / 'result.gnumeric', csv_path], check=True)
+    subprocess.run(['ssconvert', folder / 'result.ods', csv_path], check=True)
     with csv_path.open() as stream:
         rows = list(csv.reader(stream))
     for i, row in enumerate(expected):

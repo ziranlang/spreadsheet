@@ -28,13 +28,12 @@ def benchmark(folder):
         else:
             pivots.write_book(path, name == 'reversed', 'present' if name == 'reversed' else None,
                               repeats=repeats)
-        for i, fmt in enumerate(('gnumeric', 'ods')):
-            output = subprocess.check_output([tool, path, str(i), str(int(grouped)), '32',
-                                              str(repeats)], text=True)
-            rows = [list(map(float, row.split())) for row in output.splitlines()]
-            assert len(rows) == 32 and all(len(row) == 6 for row in rows)
-            medians = [statistics.median(col) for col in zip(*rows[1:])]
-            print(name, fmt, *medians[:-1], int(medians[-1]))
+        output = subprocess.check_output([tool, path, str(int(grouped)), '32',
+                                          str(repeats)], text=True)
+        rows = [list(map(float, row.split())) for row in output.splitlines()]
+        assert len(rows) == 32 and all(len(row) == 6 for row in rows)
+        medians = [statistics.median(col) for col in zip(*rows[1:])]
+        print(name, 'ods', *medians[:-1], int(medians[-1]))
 
 
 if __name__ == '__main__':

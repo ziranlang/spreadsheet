@@ -262,12 +262,20 @@ int main(int count, char **args) {
   free(bytes);
   if (!book) {
     printf("refused: %s\n", problem);
-    return 0;
+    return count == 3 && !strcmp(args[2], "--refuse-gnumeric");
   }
   if (count == 3 && !strcmp(args[2], "--omissions")) {
     workbook_import_omissions(book, show_omission, stdout);
     workbook_free(book);
     return 0;
+  }
+  if (count == 3 && !strcmp(args[2], "--refuse-gnumeric")) {
+    bytes = workbook_save(book, WORKBOOK_GNUMERIC, &length);
+    bool refused = !bytes && !length;
+    free(bytes);
+    workbook_free(book);
+    if (refused) puts("refused gnumeric");
+    return !refused;
   }
   char *text = print_book(book);
   fputs(text, stdout);
@@ -279,11 +287,16 @@ int main(int count, char **args) {
     for (int turn = 0; turn <= ods && !failed; turn++) {
       bytes = workbook_save(book, ods ? WORKBOOK_ODS : WORKBOOK_GNUMERIC, &length);
       /* The first copy stays to be looked at. */
-      file = turn ? NULL : fopen(args[2], "wb");
-      if (!bytes || (!turn && (!file || fwrite(bytes, 1, length, file) != length ||
-                               fclose(file)))) {
+      if (!turn && bytes) {
+        file = fopen(args[2], "wb");
+        failed = !file || fwrite(bytes, 1, length, file) != length;
+        if (file && fclose(file)) failed = 1;
+      }
+      if (!bytes || failed) {
         fprintf(stderr, "not saved\n");
-        return 1;
+        free(bytes);
+        failed = 1;
+        break;
       }
       Workbook *again = workbook_open(&host, bytes, length, &problem);
       char *second = again ? print_book(again) : NULL;

@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- Save fixed-layout XLSX pivots with current records, including after Gnumeric and ODS saves.
-- Keep Excel table growth, structured references and table styling through Gnumeric and ODS saves.
+- Write standard Gnumeric XML without a false application version and refuse saves that need private extensions.
+
+- Save fixed-layout XLSX pivots with current records, including after ODS saves.
+- Keep Excel table growth, structured references and table styling through ODS saves.
 - Grow pivots with multiple label rows or columns and preserve Calc’s custom subtotals.
 - Save plain XLSX files and preserve external package parts on supported cell edits.
 - Keep rotated and mirrored Excel PNG and JPEG pictures in Gnumeric and ODS.
@@ -19,7 +21,7 @@
 - Refresh ATL_LAST formulas and dependent cells when a host supplies a tag feed.
 - Update overlapping filters after edits, paste and changes to formulas on other sheets.
 - Use less memory for sparse Excel rules and open overlapping ranges, groups and linked pictures.
-- Refresh Excel pivot results after source edits, including after Gnumeric and ODS saves.
+- Refresh Excel pivot results after source edits, including after ODS saves.
 - Recalculate sparse and array what-if tables, logarithmic fits, normality tests and time series after edits.
 - Report known Excel import omissions and recalculate additional scientific and matrix functions.
 - List unsupported functions in formulas and defined names for document editors.

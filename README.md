@@ -32,7 +32,7 @@ undo and files. Formulas come from `ziran/formula`, which follows OpenFormula.
   items keep their indices. Reports without saved records stay that way.
   Formula sources, changed headers, new categories, inconsistent records,
   unsupported grouping changes and overwritten report values prevent saving.
-- After a Gnumeric or ODS save and reopen, XLSX export can rebuild local,
+- After an ODS save and reopen, XLSX export can rebuild local,
   fixed-layout pivot tables retained in Workbook's extension. Export generates
   package relationships, shares matching caches and builds new records from
   current worksheet cells, even when the original cache had no saved records.
@@ -65,11 +65,18 @@ what the cell shows and `cellValue` the result, `{ error: "#DIV/0!" }` for an er
 - `chart(sheet, index)` returns a chart as data: its axes, plots, series and values. This
   module draws nothing. Stock plots carry high, low and close series, optionally
   preceded by open. Surface plots keep their grid, projection and wireframe
-  setting. Gnumeric uses private plot types and ODS adds surface attributes.
-  Other applications may ignore those extensions.
+  setting. ODS adds surface attributes that other applications may ignore.
 - `getObjects` and `setObjects` read and replace the drawings and controls of a sheet.
 
 ## What files keep
+
+The [Gnumeric file format](https://gnome.pages.gitlab.gnome.org/gnumeric/manual/sect-files-overview.html)
+uses gzip-compressed XML. The reader also accepts plain XML. The writer uses the
+v10 namespace and omits the Gnumeric application version. Older files with
+private elements can still be read. A `.gnumeric` save returns `null` when
+it would need private data to preserve live pivots, Excel tables, visual rules,
+advanced filters, stock or surface plots, or a cached answer to an unsupported
+formula. Keep the original file and pending changes when that happens.
 
 A document keeps what this module doesn't use itself. Conditions, checks, pictures and
 drawings go back into a `.gnumeric` or `.ods` file as they came. A formula that nobody can
@@ -77,7 +84,7 @@ read keeps its text. A function that is known but not ready keeps the result fro
 until a cell that it reads changes, and gives `#UNSUPPORTED!` from then on.
 
 When importing Excel pivot tables, Workbook saves the table and cache definitions,
-linked cache records and current result range in a sheet extension in `.gnumeric` and
+linked cache records and current result range in a sheet extension in
 `.ods` files. Other editors may discard this extension. CSV contains only cells.
 
 Editing a local source range updates the existing pivot layout and dependent
@@ -95,21 +102,20 @@ external or incomplete data and unsupported calculations raise `pivotTable` in
 
 Excel table references in cells and defined names become ordinary references to
 worksheet ranges. Headers, data, totals, current rows and contiguous column spans
-track adjacent edits and pastes. Gnumeric and ODS files keep table bounds, labels,
+track adjacent edits and pastes. ODS files keep table bounds, labels,
 style names, stripe options and selectors in a Workbook extension. Other editors
 may drop the extension. Workbook restores selectors only when they still match
 the saved range formulas. It renders theme-based fills and emphasis for the
 built-in Light, Medium and Dark families. The `table` import warning remains
 because individual presets, borders and custom style definitions are incomplete.
-`tests/tables.py` exercises both save formats.
+`tests/tables.py` checks ODS round trips and unsafe Gnumeric saves.
 
 `cellStyle` exposes conditional fills, normalized bar endpoints, icon set and index,
 and whether to hide the value. Numeric, min/max, percent, percentile and formula thresholds
-follow edits. Gnumeric and ODS saves retain these rules in a Workbook extension
+follow edits. ODS saves retain these rules in a Workbook extension
 that other editors may drop. Unsupported Excel rules still raise import warnings.
 Grouped dates, calendar periods, averages, icon and color filters use Workbook
-extensions in both save formats. Relative periods require the host clock. Long filter lists and mixed blank selections use native ODS conditions and a
-Gnumeric extension. Nested drawing groups are flattened. Linked pictures resolve
+extensions in ODS. Relative periods require the host clock. Long filter lists and mixed blank selections use native ODS conditions. Nested drawing groups are flattened. Linked pictures resolve
 only inside the package. Excel rotations and reflections of rectangular PNG and
 JPEG pictures use self-contained SVG in Gnumeric and ODS. The original compressed
 pixels stay intact. The transformed picture is a single graphic after conversion.

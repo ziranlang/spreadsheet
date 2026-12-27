@@ -60,6 +60,10 @@ int main(int argc, char **argv) {
   thresholds_at(book, 3, 0x808000ff, .25, 0);
   for (int format = WORKBOOK_GNUMERIC; format <= WORKBOOK_ODS; format++) {
     unsigned char *saved = workbook_save(book, format, &n);
+    if (format == WORKBOOK_GNUMERIC) {
+      assert(!saved && !n);
+      continue;
+    }
     assert(saved);
     Workbook *copy = workbook_open(NULL, saved, n, &problem);
     free(saved);
@@ -70,6 +74,6 @@ int main(int argc, char **argv) {
     workbook_free(copy);
   }
   workbook_free(book);
-  puts("Conditional overlays passed in XLSX, Gnumeric and ODS");
+  puts("Conditional overlays passed in XLSX, ODS and Gnumeric refusal");
   return 0;
 }

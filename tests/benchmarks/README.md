@@ -7,6 +7,8 @@ linked cache records. Grouped has a page filter, grouped months, subtotals and t
 measures. The larger case repeats the four source rows 1,024 times for the first
 table, keeping the second table and the number of displayed categories fixed.
 
+The current benchmark measures ODS. Earlier Gnumeric results below used private pivot extensions that the writer no longer emits.
+
 The table shows median process CPU times in microseconds from 31 measured runs per
 row after one warm-up, on Linux x86-64 with GCC 14.2.0, Spreadsheet `668fcf0` and
 Formula `ca2c6af`. Import and reopen include reading formula results. Save includes

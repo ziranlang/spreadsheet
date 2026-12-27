@@ -12,7 +12,8 @@ import values
 PROGRAM = '''
 function verify(bytes: Uint8Array, results: string[], grouped: boolean, warning: string): void {
   let book = openWorkbook(bytes, "source.xlsx");
-  for (const format of ["xlsx", "gnumeric", "ods", "gnumeric"]) {
+  check("no private Gnumeric pivot", !!book.fileBytes("report.gnumeric"), false);
+  for (const format of ["xlsx", "ods"]) {
     if (format !== "xlsx") {
       const saved = book.fileBytes("report." + format)!;
       book.free();
@@ -68,9 +69,11 @@ function verify(bytes: Uint8Array, results: string[], grouped: boolean, warning:
     check("restored warnings", book.importOmissions().join(","), "");
   }
   let amount = 20;
-  for (const format of ["ods", "gnumeric"]) {
+  for (let round = 0; round < 2; round++) {
+    const format = "ods";
     amount += 9;
     check("change source", book.setCell(0, 2, source, String(amount)), true);
+    check("no private pivot after edit", !!book.fileBytes("edited.gnumeric"), false);
     const saved = book.fileBytes("edited." + format)!;
     book.free();
     book = openWorkbook(saved, "edited." + format);

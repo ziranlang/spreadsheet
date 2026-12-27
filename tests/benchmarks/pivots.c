@@ -11,7 +11,7 @@ static void expect(Workbook *book, int row, int expected) {
   assert(result.kind == FORMULA_NUMBER && result.as.number == expected);
 }
 
-static void sample(const unsigned char *bytes, size_t size, WorkbookFormat format,
+static void sample(const unsigned char *bytes, size_t size,
                    bool grouped, int repeats) {
   WorkbookHost host = {0};
   clock_t start = clock();
@@ -21,7 +21,7 @@ static void sample(const unsigned char *bytes, size_t size, WorkbookFormat forma
   expect(book, 0, grand);
   clock_t opened = clock();
   size_t length;
-  unsigned char *saved = workbook_save(book, format, &length);
+  unsigned char *saved = workbook_save(book, WORKBOOK_ODS, &length);
   clock_t written = clock();
   assert(saved && length);
   workbook_free(book);
@@ -58,7 +58,7 @@ static void sample(const unsigned char *bytes, size_t size, WorkbookFormat forma
 }
 
 int main(int argc, char **argv) {
-  assert(argc == 6);
+  assert(argc == 5);
   FILE *input = fopen(argv[1], "rb");
   assert(input);
   fseek(input, 0, SEEK_END);
@@ -70,9 +70,8 @@ int main(int argc, char **argv) {
   size_t read = fread(bytes, 1, (size_t)size, input);
   fclose(input);
   assert(read == (size_t)size);
-  for (int i = 0; i < atoi(argv[4]); i++) {
-    sample(bytes, read, atoi(argv[2]) ? WORKBOOK_ODS : WORKBOOK_GNUMERIC, atoi(argv[3]),
-           atoi(argv[5]));
+  for (int i = 0; i < atoi(argv[3]); i++) {
+    sample(bytes, read, atoi(argv[2]), atoi(argv[4]));
   }
   free(bytes);
   return 0;

@@ -1,4 +1,4 @@
-"""ECMA-376 stock and surface series through Gnumeric and ODS."""
+"""ECMA-376 stock and surface series through ODS with unsafe Gnumeric saves blocked."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,4 +20,4 @@ with tempfile.TemporaryDirectory() as folder:
             wire = '<wireframe val="1"/>' if kind and count == 3 else ''
             document(path, frame, f'<{tag}>{wire}{series}</{tag}>')
             subprocess.run([tool, path, str(kind), str(count), str(int(bool(kind and not wire)))], check=True)
-print('HLC, OHLC and surface series passed XLSX, Gnumeric and ODS checks')
+print('HLC, OHLC and surface series passed XLSX, ODS and Gnumeric refusal checks')

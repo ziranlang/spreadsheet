@@ -30,6 +30,10 @@ int main(int argc, char **argv) {
   check(book, argv[2], argv[3]);
   for (int format = WORKBOOK_GNUMERIC; format <= WORKBOOK_ODS; format++) {
     unsigned char *saved = workbook_save(book, format, &n);
+    if (format == WORKBOOK_GNUMERIC) {
+      assert(!saved && !n);
+      continue;
+    }
     assert(saved);
     Workbook *copy = workbook_open(&host, saved, n, &problem);
     free(saved);

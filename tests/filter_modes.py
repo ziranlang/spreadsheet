@@ -54,4 +54,4 @@ if __name__ == '__main__':
         check(tool, path, '<dynamicFilter type="belowAverage"/>', 2, 10)
         check(tool, path, '<iconFilter iconSet="3Flags" iconId="2"/>', 10, 0, icons)
         check(tool, path, '<colorFilter dxfId="0"/>', 10, 0, colors)
-    print('24 date, dynamic, icon and color filters passed with edits and both save formats')
+    print('24 date, dynamic, icon and color filters passed with edits and ODS saves and Gnumeric refusal')

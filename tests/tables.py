@@ -65,4 +65,17 @@ if __name__ == '__main__':
         write(path)
         subprocess.run([tool, path], check=True)
         write(path, True)
-        subprocess.run([tool, path, "growth"], check=True)
+        saved = path.with_suffix('.ods')
+        subprocess.run([tool, path, saved], check=True)
+        stale = saved.with_name('stale.ods')
+        with zipfile.ZipFile(saved) as src, zipfile.ZipFile(stale, 'w', compression=zipfile.ZIP_DEFLATED) as dst:
+            for name in src.namelist():
+                data = src.read(name)
+                if name == 'content.xml':
+                    start = data.index(b'<zt:binding')
+                    pos = data.index(b'Sales[Price]', start)
+                    data = data[:pos] + data[pos:].replace(b'Sales[Price]', b'Sales[Units]', 1)
+                    assert b'TableStyleMedium2' in data
+                    data = data.replace(b'TableStyleMedium2', b'PrivateStyleNameX', 1)
+                dst.writestr(name, data)
+        subprocess.run([tool, stale, 'metadata'], check=True)

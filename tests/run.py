@@ -90,8 +90,13 @@ def programs(name: str) -> list[tuple[list[str], str | None]]:
     if name in ("ods_formats", "ods_formulas"):
         return [([tool], (CASES / f"{name}.txt").read_text())]
     if name == "files":
+        # The two Calc files rely on saved answers for unknown formulas.
+        # The Excel file includes live color scales, bars and icons.
+        unsafe = {"full-libreoffice.ods", "names-libreoffice.ods", "full.xlsx"}
         return [
-            ([tool, str(document), str(BUILD / f"{document.name}.{ending}"), ending], None)
+            ([tool, str(document), "--refuse-gnumeric"]
+             if ending == "gnumeric" and document.name in unsafe else
+             [tool, str(document), str(BUILD / f"{document.name}.{ending}"), ending], None)
             for document in DOCUMENTS
             for ending in ("gnumeric", "ods")
         ]

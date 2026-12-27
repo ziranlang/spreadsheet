@@ -23,6 +23,10 @@ int main(int argc, char **argv) {
     workbook_chart_free(chart);
     if (round == 2) break;
     unsigned char *saved = workbook_save(book, round ? WORKBOOK_ODS : WORKBOOK_GNUMERIC, &length);
+    if (!round) {
+      assert(!saved && !length);
+      continue;
+    }
     assert(saved && length);
     workbook_free(book);
     book = workbook_open(NULL, saved, length, NULL);

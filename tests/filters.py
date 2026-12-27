@@ -30,6 +30,22 @@ def round_trip(tool, directory, body, expected, warning=False, choices=None):
                      f'</sheetViews><sheetData/>{filters(body)}</worksheet>')
     warnings = subprocess.check_output([tool, path, '--omissions'], text=True).splitlines()
     assert warnings == (['filterCriteria'] if warning else []), warnings
+    if warning or choices is not None:
+        assert subprocess.check_output([tool, path, '--refuse-gnumeric']) == b'refused gnumeric\n'
+        if choices is not None:
+            saved = directory / 'choices.ods'
+            subprocess.check_output([tool, path, saved, 'ods'])
+            assert subprocess.check_output([tool, saved, '--refuse-gnumeric']) == b'refused gnumeric\n'
+            with zipfile.ZipFile(saved) as archive:
+                root = ET.fromstring(archive.read('content.xml'))
+                conditions = root.findall('.//{*}filter-condition')
+                ns = '{urn:oasis:names:tc:opendocument:xmlns:table:1.0}'
+                actual = [(item.get(ns+'value'), item.get(ns+'data-type') == 'number')
+                          for item in conditions if item.get(ns+'field-number') == '0'
+                          and item.get(ns+'operator') != 'empty']
+                assert actual == [(v, n == '1') for v, n in choices[1]], actual
+                assert any(item.get(ns+'operator') == 'empty' for item in conditions) == (choices[0] == '1')
+        return
     for first in ('gnumeric', 'ods'):
         source = path
         for i, fmt in enumerate((first, 'gnumeric', 'ods', 'gnumeric')):
@@ -41,10 +57,6 @@ def round_trip(tool, directory, body, expected, warning=False, choices=None):
                 assert area.get('Area') == 'C3:H8'
                 actual = [field.attrib for field in area.findall('{*}Field')]
                 assert actual == expected, (first, i, actual, expected)
-                if choices is not None:
-                    group, = area.findall('{*}choices')
-                    assert group.get('Index') == '0' and group.get('blank') == choices[0]
-                    assert [(x.get('value'), x.get('numeric')) for x in group] == choices[1]
             source = saved
 
 

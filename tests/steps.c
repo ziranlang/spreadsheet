@@ -4,7 +4,7 @@
  *   open NAME               reads a file next to the steps
  *   save gnumeric|ods       saves and reopens, optionally to a named file after a tab
  *   omissions<TAB>names    checks active import warnings
- *   refuse xlsx             checks that an unsafe Excel save returns no bytes
+ *   refuse xlsx|gnumeric    checks that an unsafe save returns no bytes
  *   set A1<TAB>=B1+1        types into a cell. The other changes are
  *                           rows|columns AT COUNT, where a negative COUNT deletes,
  *                           rename OLD<TAB>NEW, duplicate NAME<TAB>NEW, drop NAME and
@@ -327,9 +327,10 @@ static bool run_step(State *state, char *line) {
   if (!strcmp(line, "text")) {
     return value && compare(state, space, value, true);
   }
-  if (!strcmp(line, "refuse") && !strcmp(space, "xlsx")) {
+  if (!strcmp(line, "refuse") && (!strcmp(space, "xlsx") || !strcmp(space, "gnumeric"))) {
     size_t length = 0;
-    unsigned char *bytes = workbook_save(state->book, WORKBOOK_XLSX, &length);
+    WorkbookFormat kind = !strcmp(space, "xlsx") ? WORKBOOK_XLSX : WORKBOOK_GNUMERIC;
+    unsigned char *bytes = workbook_save(state->book, kind, &length);
     bool refused = !bytes && !length;
     free(bytes);
     return refused;

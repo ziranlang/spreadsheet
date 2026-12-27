@@ -46,6 +46,10 @@ int main(int argc, char **argv) {
   assert(workbook_look(book, 0, 0, 3)->borders[WORKBOOK_RIGHT].style == 4);
   for (int format = WORKBOOK_GNUMERIC; format <= WORKBOOK_ODS; format++) {
     unsigned char *saved = workbook_save(book, format, &n);
+    if (format == WORKBOOK_GNUMERIC) {
+      assert(!saved && !n);
+      continue;
+    }
     assert(saved);
     Workbook *copy = workbook_open(NULL, saved, n, &problem);
     free(saved);

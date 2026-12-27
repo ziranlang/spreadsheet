@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
                             : !strcmp(mode, "ods")    ? WORKBOOK_ODS
                                                       : WORKBOOK_XLSX;
     bytes = workbook_save(book, format, &n);
-    if (format != WORKBOOK_XLSX || !strcmp(mode, "save") || !strcmp(mode, "swap")) {
+    if (format == WORKBOOK_ODS || !strcmp(mode, "save") || !strcmp(mode, "swap")) {
       assert(bytes && n);
       file = fopen(argv[2], "wb");
       assert(file && fwrite(bytes, 1, n, file) == n && !fclose(file));

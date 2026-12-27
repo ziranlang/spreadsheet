@@ -3,7 +3,7 @@ A1	42
 B1	two & three
 A2	TRUE
 B2	#N/A
-save gnumeric
+refuse gnumeric
 A1	42
 B1	two & three
 A2	TRUE

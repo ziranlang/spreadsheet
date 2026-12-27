@@ -92,8 +92,8 @@ def check_report(folder, steps):
     checks = ''.join(f'P{i}\t{value}\n' for i, (_, value) in enumerate(CASES, 1))
     script = path.with_suffix('.txt')
     text = f'open {path.name}\n' + checks
-    for fmt in ('gnumeric', 'ods', 'gnumeric'):
-        text += f'save {fmt}\n' + checks + 'set B5\t26\nP6\t26\nundo\nP6\t20\n'
+    for _ in range(3):
+        text += 'refuse gnumeric\nsave ods\n' + checks + 'set B5\t26\nP6\t26\nundo\nP6\t20\n'
     text += """set H3	37
 B5	37
 B6	47
@@ -123,7 +123,8 @@ B4	47
 C4	2
 P6	#REF!
 P1	77
-save gnumeric
+refuse gnumeric
+save ods
 P1	77
 set H2	15
 B4	52
@@ -178,7 +179,7 @@ def check_modes(folder, steps, tool):
     # After the edit North contributes 50/80. Include the item crossing the
     # target, recompute after edits, and keep every tie at the cutoff.
     verify(ranking('percent', 62.5, 'percent="1"'),
-           'B9\t50\nset H4\t40\nB9\t90\nsave gnumeric\nset H4\t100\nB9\t100\n')
+           'B9\t50\nset H4\t40\nB9\t90\nrefuse gnumeric\nsave ods\nset H4\t100\nB9\t100\n')
     verify(ranking('percent', 40, 'top="0"'), 'B9\t80\nset H4\t20\nB9\t70\n')
     verify(ranking('sum', 50.5), 'B9\t80\nset H3\t41\nB9\t51\n')
     verify(ranking('sum', 30, 'top="0"'), 'B9\t30\nset H4\t50\nB9\t100\n')
@@ -225,7 +226,7 @@ def check_modes(folder, steps, tool):
     # measures and the saved subtotal labels must follow the new detail.
     verify([], 'set I5\tOnline\nA8\tJan\nB8\t50\nC8\t1\nA9\tSouth total\nB9\t80\n'
            'A10\tOverall\nB10\t130\nP10\t50\nP1\t130\nundo\nP10\t#REF!\nA9\tOverall\n'
-           'A10\t\nset I5\tOnline\nsave gnumeric\nP10\t50\nset H5\t55\nP10\t55\n'
+           'A10\t\nset I5\tOnline\nrefuse gnumeric\nsave ods\nP10\t50\nset H5\t55\nP10\t55\n'
            'B9\t85\nsave ods\nP1\t135\nset H4\t20\nB9\t75\nB10\t125\n')
     for obstacle in ('A10\tkeep', 'C10\t=1+1', 'A8\t=1+1'):
         verify([], f'set {obstacle}\nset I5\tOnline\nB9\t80\nP10\t#REF!\nB10\t\n' +
@@ -238,7 +239,7 @@ def check_modes(folder, steps, tool):
     verify([], 'set I5\tOnline\nomissions\nA8\t\nB8\tJan\nC8\t50\nD8\t1\n'
            'A9\tSouth total\nB9\t\nC9\t80\nA10\tOverall\nB10\tAll months\n'
            'P10\t50\nrefuse xlsx\nundo\nP10\t#REF!\nB9\tAll months\nB10\t\n'
-           'set I5\tOnline\nsave gnumeric\nset H5\t55\nP10\t55\nC9\t85\n'
+           'set I5\tOnline\nrefuse gnumeric\nsave ods\nset H5\t55\nP10\t55\nC9\t85\n'
            'save ods\nset H5\t65\nP10\t65\nC10\t145\nrefuse xlsx\n')
     for obstacle in ('B10\tkeep', 'D10\t=1+1', 'B8\t=1+1'):
         verify([], f'set {obstacle}\nset I5\tOnline\nomissions\tpivotTable\n'
@@ -248,7 +249,7 @@ def check_modes(folder, steps, tool):
     # actual function on the parent field. It overrides both measures.
     parent = '<pivotField axis="axisRow"><items><item x="0"/><item x="1"/>'
     verify([('p', parent, parent + '<item t="avg"/>')],
-           'C6\t25\nD6\t25\nC8\t30\nC9\t80\nD9\t3\nsave gnumeric\nset H3\t50\nC6\t30\n')
+           'C6\t25\nD6\t25\nC8\t30\nC9\t80\nD9\t3\nrefuse gnumeric\nsave ods\nset H3\t50\nC6\t30\n')
     # Declaring two custom functions but storing just one default entry per
     # parent is ambiguous. Preserve the original report and refuse Excel edits.
     verify([('p', parent, parent + '<item t="sum"/><item t="avg"/>')],
@@ -260,7 +261,7 @@ def check_modes(folder, steps, tool):
     script.write_text(f'open {original.name}\nP11\t#REF!\nset R3\tWest\nA4\tWest\n'
                       'C4\t20\nA5\tGrand Total\nP11\t20\nD5\t100\nset S3\tWater\n'
                       'D1\tWater\nE1\tGrand Total\nD4\t20\nE5\t100\nP11\t20\n'
-                      'save ods\nset T3\t25\nP11\t25\nD4\t25\nE5\t105\nsave gnumeric\n'
+                      'save ods\nset T3\t25\nP11\t25\nD4\t25\nE5\t105\nrefuse gnumeric\nsave ods\n'
                       'set T3\t30\nE5\t110\nP11\t30\nset R2\t123\nA5\t123\nE6\t110\n'
                       'save ods\nset T2\t15\nB5\t15\nE6\t115\n')
     subprocess.run([steps, script], check=True)
