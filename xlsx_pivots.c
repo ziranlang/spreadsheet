@@ -168,6 +168,13 @@ static bool read_cache(Package *p, Pivot *table) {
         if (xml_is(xml, MAIN, "fieldGroup") && !read_group(p, table, field)) {
           return false;
         }
+        if (xml_is(xml, MAIN, "sharedItems")) {
+          field->statistics = xml_get(xml, XML_NONE, "minValue") ||
+                              xml_get(xml, XML_NONE, "maxValue") ||
+                              xml_get(xml, XML_NONE, "minDate") ||
+                              xml_get(xml, XML_NONE, "maxDate") ||
+                              xml_get(xml, XML_NONE, "containsInteger");
+        }
         if (xml_is(xml, MAIN, "sharedItems") &&
             !read_values(p, table, &field->shared)) {
           return false;
@@ -510,6 +517,7 @@ static bool read_table(Package *p, Pivot *table) {
   if (!xml_is(xml, MAIN, "pivotTableDefinition")) {
     return false;
   }
+  table->cache_id = xml_integer(xml_get(xml, XML_NONE, "cacheId"), -1);
   bool located = false;
   while (xml_child(xml, 1)) {
     if (xml_is(xml, MAIN, "location")) {
@@ -638,10 +646,12 @@ static bool import_pivot(Package *p, Pivot *table, const char *path) {
       !read_part(p, table, &table->definition)) {
     return false;
   }
+  table->cache_path = cache;
   Relations records = {0};
   xlsx_relations(p, cache, &records);
   if (records.count || table->records_id) {
     const Relation *link = xlsx_relation(&records, table->records_id);
+    table->records_path = link ? link->target : NULL;
     if (!link || link->external || strcmp(link->type, "pivotCacheRecords") ||
         !package_open(p, link->target, xlsx_spaces) ||
         !read_part(p, table, &table->records) || records.count != 1) {
@@ -1121,4 +1131,83 @@ void workbook_follow_pivots(Workbook *book, int32_t at, const char *old,
   }
   *tail = NULL;
   sheet->pivots = head;
+}
+
+/* ECMA-376 §18.2 pivotCaches and §18.10 pivotTableDefinition. Both paths
+ * must lead to the same cache. An unowned cache could also need updating. */
+void xlsx_check_pivot_links(Package *package, const char *main,
+                            const Relations *links) {
+  Workbook *book = package->book;
+  XmlReader *xml = package->xml;
+  int expected = 0, found = 0;
+  for (int i = 0; i < links->count; i++) {
+    expected += !strcmp(links->items[i].type, "pivotCacheDefinition");
+  }
+  bool any = false;
+  for (int i = 0; i < book->sheet_count; i++) {
+    any |= book->sheets[i]->pivots != NULL;
+  }
+  if (!any && !expected) {
+    return;
+  }
+
+  typedef struct {
+    int64_t id;
+    bool present, used;
+  } CacheLink;
+
+  CacheLink *cache = calloc(links->count, sizeof *cache);
+  if (!cache || !package_open(package, main, xlsx_spaces)) {
+    free(cache);
+    book->xlsx_omissions |= OMIT_PIVOT;
+    return;
+  }
+  while (xml_child(xml, 1)) {
+    if (!xml_is(xml, MAIN, "pivotCaches")) {
+      continue;
+    }
+    while (xml_child(xml, 2)) {
+      int64_t id = xml_integer(xml_get(xml, XML_NONE, "cacheId"), -1);
+      const Relation *r = xlsx_relation(links, xml_get(xml, OFFICE_RELATIONS, "id"));
+      if (!xml_is(xml, MAIN, "pivotCache") || id < 0 || id > UINT32_MAX || !r ||
+          r->external || strcmp(r->type, "pivotCacheDefinition") ||
+          cache[r - links->items].present) {
+        book->xlsx_omissions |= OMIT_PIVOT;
+        free(cache);
+        return;
+      }
+      cache[r - links->items] = (CacheLink){id, true, false};
+      found++;
+    }
+  }
+  if (!found || expected != found) {
+    book->xlsx_omissions |= OMIT_PIVOT;
+  }
+  for (int i = 0; i < book->sheet_count; i++) {
+    for (const Pivot *p = book->sheets[i]->pivots; p; p = p->next) {
+      int matches = 0;
+      for (int j = 0; j < links->count; j++) {
+        if (!cache[j].present) {
+          continue;
+        }
+        bool same = !strcmp(p->cache_path, links->items[j].target);
+        if (same != (cache[j].id == p->cache_id)) {
+          book->xlsx_omissions |= OMIT_PIVOT;
+        }
+        if (same) {
+          matches++;
+          cache[j].used = true;
+        }
+      }
+      if (matches != 1) {
+        book->xlsx_omissions |= OMIT_PIVOT;
+      }
+    }
+  }
+  for (int j = 0; j < links->count; j++) {
+    if (cache[j].present && !cache[j].used) {
+      book->xlsx_omissions |= OMIT_PIVOT;
+    }
+  }
+  free(cache);
 }

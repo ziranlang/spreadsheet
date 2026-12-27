@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Save fixed-layout XLSX pivot source edits with refreshed totals, records and numeric bounds.
 - Keep Excel table growth, structured references and table styling through Gnumeric and ODS saves.
 - Grow pivot layouts into free cells and leave conflicting subtotal intersections blank.
 - Save plain XLSX files and preserve external package parts on supported cell edits.

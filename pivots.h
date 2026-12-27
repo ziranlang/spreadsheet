@@ -27,7 +27,7 @@ typedef enum {
 typedef struct {
   const char *name, *caption;
   List values, items;
-  bool page, derived, dimension;
+  bool page, derived, dimension, statistics;
   int base;
   Grouping group;
   List shared, mapping;
@@ -124,7 +124,8 @@ typedef struct Pivot {
   List fields, measures, filters;
   Axis rows, columns;
   const char *definition, *cache, *records, *records_id;
-  int64_t record_count;
+  const char *cache_path, *records_path;
+  int64_t cache_id, record_count;
   bool partial, moved;
 } Pivot;
 
@@ -133,6 +134,7 @@ typedef struct Pivot {
 void *pivot_storage(Workbook *book, size_t bytes);
 void *pivot_append(Workbook *book, List *list, size_t size);
 bool pivot_date(const char *text, bool from_1904, double *serial);
+bool pivot_matches(Workbook *book, const Pivot *p, int at, int source);
 void pivot_warning(Workbook *book, Sheet *sheet);
 
 #endif

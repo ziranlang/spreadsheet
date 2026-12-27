@@ -20,6 +20,15 @@ undo and files. Formulas come from `ziran/formula`, which follows OpenFormula.
   cached formula results and unsupported ZIP metadata prevent replacement.
   Run `python3 tests/xlsx_write.py`
   with openpyxl to check the output independently.
+- Existing XLSX pivot reports can save same-type source edits within a fixed
+  layout. The writer checks the workbook and table cache links, recalculates
+  totals for comparison and updates saved records and numeric bounds. Shared
+  items keep their indices. Reports without saved records stay that way.
+  Formula sources, changed headers, new categories, inconsistent records,
+  unsupported grouping changes and overwritten report values prevent saving.
+  This requires the original XLSX package. It does not create pivot tables
+  from Gnumeric or ODS. Run `python3 tests/xlsx_pivot.py` for two disk saves,
+  independent openpyxl reads, native reopens and refusal cases.
 
 ```ts
 import { createWorkbook } from "ziran/spreadsheet/workbook";

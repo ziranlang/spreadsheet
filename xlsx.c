@@ -1422,6 +1422,9 @@ static bool read_all(Input *in, const char *main) {
       good = read_sheet(in, relation->target, at);
     }
   }
+  if (good && !in->xml->problem) {
+    xlsx_check_pivot_links(in->package, main, &relations);
+  }
   if (in->xml->problem && !in->loader->problem) {
     in->loader->problem = in->xml->problem;
   }

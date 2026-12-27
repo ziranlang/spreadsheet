@@ -689,7 +689,7 @@ static bool collect(Workbook *book, Pivot *p, const Pivot *old, bool *expanded,
 }
 
 static bool calculate(Workbook *book, Pivot *p, const Pivot *old, int at, int source,
-                      bool *expanded) {
+                      bool *expanded, bool verify) {
   int height = extent(&p->rows), width = extent(&p->columns);
   if ((size_t)height > WORKBOOK_RESULTS / sizeof(Total) / width ||
       (source == at && workbook_areas_meet(&p->area, &p->source))) {
@@ -753,7 +753,7 @@ static bool calculate(Workbook *book, Pivot *p, const Pivot *old, int at, int so
   }
   /* Validate the whole source before touching any output. Use the ordinary
    * cell store so snapshots, dependents, styles and saves see the same data. */
-  Sheet *sheet = good ? workbook_edit(book, at) : NULL;
+  Sheet *sheet = good ? (verify ? book->sheets[at] : workbook_edit(book, at)) : NULL;
   if (sheet && (p->rows.entries.count != old->rows.entries.count ||
                 p->columns.entries.count != old->columns.entries.count)) {
     /* Jobs run in list order. Copy the prefix and share untouched later jobs. */
@@ -787,6 +787,10 @@ static bool calculate(Workbook *book, Pivot *p, const Pivot *old, int at, int so
            !formula_compare(&v, &old->value))) {
         continue;
       }
+      if (verify) {
+        free(totals);
+        return false;
+      }
       Cell *cell =
           v.kind == FORMULA_EMPTY ? NULL : workbook_new_cell(book, &v, NULL, NULL);
       if (!book->failed &&
@@ -799,14 +803,24 @@ static bool calculate(Workbook *book, Pivot *p, const Pivot *old, int at, int so
   return good && !book->failed;
 }
 
+/* Validate stored totals without committing another refresh during export. */
+bool pivot_matches(Workbook *book, const Pivot *p, int at, int source) {
+  FormulaMark mark = formula_mark(&book->pivot_storage);
+  Pivot staged = *p;
+  bool expanded = false;
+  bool good = calculate(book, &staged, p, at, source, &expanded, true);
+  formula_release(&book->pivot_storage, mark);
+  return good && !expanded;
+}
+
 static bool refresh(Workbook *book, const Pivot *old, int at, int source) {
   FormulaMark mark = formula_mark(&book->pivot_storage);
   Pivot staged = *old;
   bool expanded = false;
-  bool good = calculate(book, &staged, old, at, source, &expanded);
+  bool good = calculate(book, &staged, old, at, source, &expanded, false);
   if (good && expanded) {
     bool again = false;
-    good = calculate(book, &staged, old, at, source, &again) && !again;
+    good = calculate(book, &staged, old, at, source, &again, false) && !again;
   }
   if (!book->failed && (!good || !expanded)) {
     formula_release(&book->pivot_storage, mark);

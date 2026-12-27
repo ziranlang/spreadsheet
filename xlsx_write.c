@@ -1,4 +1,5 @@
 #include "xlsx.h"
+#include "pivots.h"
 #include "../zip/archive.h"
 #include "../zip/build.h"
 
@@ -90,9 +91,8 @@ static void write_cell(Workbook *book, XmlText *out, const Cursor *at,
 
 static bool worksheet(Workbook *book, Sheet *sheet, XmlText *out) {
   if (sheet->objects || sheet->pivots || sheet->tables || sheet->visuals ||
-      sheet->filtered ||
-      sheet->looks || sheet->columns || sheet->rows || sheet->tab_color ||
-      sheet->tab_text || sheet->row_size ||
+      sheet->filtered || sheet->looks || sheet->columns || sheet->rows ||
+      sheet->tab_color || sheet->tab_text || sheet->row_size ||
       (sheet->column_size && sheet->column_size != 48) || sheet->zoom || sheet->after ||
       (sheet->attributes && *sheet->attributes) ||
       (sheet->before && !book->xlsx_source)) {
@@ -381,6 +381,261 @@ static bool same_layout(const Sheet *a, const Sheet *b) {
          a->pivots == b->pivots && a->tables == b->tables;
 }
 
+/* ECMA-376 §18.10. A fixed report may change its data cells, but never
+ * its captions, skipped entries or source headers. */
+static bool pivot_safe(Workbook *book, const Pivot *p, int at) {
+  if (p->partial || p->moved || !p->sheet || !p->cache_path) {
+    return false;
+  }
+  int source = workbook_find_sheet(book, p->sheet, strlen(p->sheet));
+  if (source < 0 || p->fields.count != p->source.right - p->source.left + 1) {
+    return false;
+  }
+  const Sheet *before = book->xlsx_baseline->sheets[source];
+  Cursor input = workbook_cursor(&book->sheets[source]->cells, &p->source);
+  for (Cell *cell; (cell = workbook_next(&input));) {
+    if (cell->formula || cell->part) {
+      return false;
+    }
+    if (cell != workbook_find(&before->cells, input.row, input.column)) {
+      const Field *field = &AT(p->fields, Field, input.column - p->source.left);
+      if (input.row == p->source.top || field->group || field->derived) {
+        return false;
+      }
+    }
+  }
+  Cursor report = workbook_cursor(&book->sheets[at]->cells, &p->area);
+  for (Cell *cell; (cell = workbook_next(&report));) {
+    if (cell == workbook_find(&book->xlsx_baseline->sheets[at]->cells, report.row,
+                              report.column)) {
+      continue;
+    }
+    int r = report.row - p->area.top - p->rows.offset;
+    int c = report.column - p->area.left - p->columns.offset;
+    if (r < 0 || c < 0 ||
+        (p->rows.entries.count
+             ? r >= p->rows.entries.count || AT(p->rows.entries, Entry, r).skip
+             : r != 0) ||
+        (p->columns.entries.count
+             ? c >= p->columns.entries.count || AT(p->columns.entries, Entry, c).skip
+             : c != 0)) {
+      return false;
+    }
+  }
+  return pivot_matches(book, p, at, source);
+}
+
+static bool same_value(const Value *a, const Value *b) {
+  if (a->kind != b->kind) {
+    return false;
+  }
+  if (a->kind == FORMULA_TEXT) {
+    return a->length == b->length && !memcmp(a->as.text, b->as.text, a->length);
+  }
+  return a->kind == FORMULA_EMPTY ||
+         (a->kind == FORMULA_NUMBER && a->as.number == b->as.number) ||
+         (a->kind == FORMULA_LOGICAL && a->as.logical == b->as.logical);
+}
+
+/* Retain the qualified element name. Local namespace declarations cannot
+ * be dropped when replacing the attributes of a simple leaf. */
+static bool begin_leaf(XmlReader *xml, XmlText *out, size_t copied) {
+  if (!xml->empty || xml->declared_count != xml->open[xml->depth - 1].declared) {
+    return false;
+  }
+  size_t start = xml->at;
+  while (start > copied && xml->bytes[start - 1] != '<') {
+    start--;
+  }
+  if (start <= copied) {
+    return false;
+  }
+  while (start < xml->at && !strchr(" \t\r\n", xml->bytes[start])) {
+    start++;
+  }
+  if (start == xml->at) {
+    return false;
+  }
+  xml_put_bytes(out, (const char *)xml->bytes + copied, start - copied);
+  return !out->failed;
+}
+
+/* ECMA-376 §18.10 sharedItems. Numeric columns stored inline in records
+ * can still carry range and integer hints in the definition. */
+static bool edit_cache(Workbook *book, const Pivot *p, XmlReader *xml, XmlText *out) {
+  int source = workbook_find_sheet(book, p->sheet, strlen(p->sheet));
+  const Cells *base = &book->xlsx_baseline->sheets[source]->cells;
+  const Cells *cells = &book->sheets[source]->cells;
+  size_t copied = 0;
+  int f = 0;
+  if (!xml_child(xml, 0) || !xml_is(xml, MAIN, "pivotCacheDefinition")) {
+    return false;
+  }
+  while (xml_child(xml, 1)) {
+    if (!xml_is(xml, MAIN, "cacheFields")) {
+      continue;
+    }
+    while (xml_child(xml, 2)) {
+      if (!xml_is(xml, MAIN, "cacheField") || f >= p->fields.count) {
+        return false;
+      }
+      const Field *field = &AT(p->fields, Field, f);
+      int col = p->source.left + f++;
+      if (!field->statistics) {
+        continue;
+      }
+      WorkbookArea range = {p->source.top + 1, col, p->source.bottom, col};
+      Cursor cursor = workbook_cursor(cells, &range);
+      bool changed = false, integer = true, numeric = true;
+      double low = INFINITY, high = -INFINITY;
+      for (Cell *cell; (cell = workbook_next(&cursor));) {
+        changed |= cell != workbook_find(base, cursor.row, col);
+        if (cell->value.kind != FORMULA_NUMBER) {
+          numeric = false;
+          continue;
+        }
+        double n = cell->value.as.number;
+        if (n < low) {
+          low = n;
+        }
+        if (n > high) {
+          high = n;
+        }
+        integer &= floor(n) == n;
+      }
+      if (!changed) {
+        continue;
+      }
+      if (!numeric || field->shared.count || !xml_child(xml, 3) ||
+          !xml_is(xml, MAIN, "sharedItems") || xml_get(xml, XML_NONE, "minDate") ||
+          xml_get(xml, XML_NONE, "maxDate") || !begin_leaf(xml, out, copied)) {
+        return false;
+      }
+      for (int i = 0; i < xml->attribute_count; i++) {
+        const XmlAttribute *attr = &xml->attributes[i];
+        if (attr->space != XML_NONE) {
+          return false;
+        }
+        const char *key = xml->store.text + attr->name;
+        if (!strcmp(key, "minValue")) {
+          xml_put_number(out, key, low);
+        } else if (!strcmp(key, "maxValue")) {
+          xml_put_number(out, key, high);
+        } else if (!strcmp(key, "containsInteger")) {
+          xml_put_integer(out, key, integer);
+        } else {
+          xml_put_attribute(out, key, xml->store.text + attr->value);
+        }
+      }
+      xml_put(out, "/>");
+      copied = xml->at;
+      if (xml_child(xml, 3)) {
+        return false;
+      }
+    }
+  }
+  xml_put_bytes(out, (const char *)xml->bytes + copied, xml->length - copied);
+  return f == p->fields.count && !xml->problem && !out->failed;
+}
+
+/* Validate every record against the imported source. Keep shared-item order
+ * stable because field and axis items refer to those indices. Replace only
+ * simple leaves, retaining the original element name and namespace prefix. */
+static bool edit_records(Workbook *book, const Pivot *p, XmlReader *xml, XmlText *out) {
+  int source = workbook_find_sheet(book, p->sheet, strlen(p->sheet));
+  const Cells *base = &book->xlsx_baseline->sheets[source]->cells;
+  const Cells *cells = &book->sheets[source]->cells;
+  size_t copied = 0;
+  int row = p->source.top;
+  if (!xml_child(xml, 0) || !xml_is(xml, MAIN, "pivotCacheRecords")) {
+    return false;
+  }
+  while (xml_child(xml, 1)) {
+    if (!xml_is(xml, MAIN, "r") || ++row > p->source.bottom) {
+      return false;
+    }
+    int col = p->source.left;
+    while (xml_child(xml, 2)) {
+      if (col > p->source.right || !xml->empty) {
+        return false;
+      }
+      const Field *field = &AT(p->fields, Field, col - p->source.left);
+      Cell *old = workbook_find(base, row, col), *now = workbook_find(cells, row, col);
+      col++;
+      const char *v = xml_get(xml, XML_NONE, "v");
+      if (!old && !now && xml_is(xml, MAIN, "m") && !v) {
+        continue;
+      }
+      if (!old || !now || !v || xml->attribute_count != 1) {
+        return false;
+      }
+      const Value *a = &old->value, *b = &now->value;
+      int index = -1;
+      if (xml_is(xml, MAIN, "x")) {
+        int64_t k = xml_integer(v, -1);
+        if (k < 0 || k >= field->shared.count ||
+            !same_value(a, &AT(field->shared, Value, k))) {
+          return false;
+        }
+        if (old == now) {
+          continue;
+        }
+        for (int j = 0; j < field->shared.count; j++) {
+          if (same_value(b, &AT(field->shared, Value, j))) {
+            index = j;
+            break;
+          }
+        }
+        if (index < 0) {
+          return false;
+        }
+      } else if (xml_is(xml, MAIN, "n")) {
+        if (a->kind != FORMULA_NUMBER || a->as.number != xml_number(v, NAN)) {
+          return false;
+        }
+      } else if (xml_is(xml, MAIN, "s")) {
+        if (a->kind != FORMULA_TEXT || strlen(v) != a->length ||
+            memcmp(v, a->as.text, a->length)) {
+          return false;
+        }
+      } else if (xml_is(xml, MAIN, "b")) {
+        if (a->kind != FORMULA_LOGICAL ||
+            (a->as.logical ? strcmp(v, "true") && strcmp(v, "1")
+                           : strcmp(v, "false") && strcmp(v, "0"))) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+      if (old == now) {
+        continue;
+      }
+      if (b->kind != a->kind || (index < 0 && field->shared.count)) {
+        return false;
+      }
+      if (!begin_leaf(xml, out, copied)) {
+        return false;
+      }
+      if (index >= 0) {
+        xml_put_integer(out, "v", index);
+      } else if (b->kind == FORMULA_NUMBER) {
+        xml_put_number(out, "v", b->as.number);
+      } else if (b->kind == FORMULA_LOGICAL) {
+        xml_put_attribute(out, "v", b->as.logical ? "1" : "0");
+      } else {
+        xml_put_attribute(out, "v", b->as.text);
+      }
+      xml_put(out, "/>");
+      copied = xml->at;
+    }
+    if (col != p->source.right + 1) {
+      return false;
+    }
+  }
+  xml_put_bytes(out, (const char *)xml->bytes + copied, xml->length - copied);
+  return row == p->source.bottom && !xml->problem && !out->failed;
+}
+
 /* OPC part 2. Follow the importer's actual relationship targets, never
  * guessed sheet numbers. Verify every payload's CRC before repackaging. */
 static unsigned char *edit_package(Workbook *book, size_t *length) {
@@ -404,6 +659,15 @@ static unsigned char *edit_package(Workbook *book, size_t *length) {
       *length = book->xlsx_length;
     }
     return bytes;
+  }
+  int pending = 0;
+  for (int i = 0; i < base->count; i++) {
+    for (const Pivot *p = book->sheets[i]->pivots; p; p = p->next) {
+      if (!pivot_safe(book, p, i)) {
+        return NULL;
+      }
+      pending += 1 + (p->records_path != NULL);
+    }
   }
   ZiranZipArchive src = {0};
   ZiranZipBuild dst = {0};
@@ -441,7 +705,22 @@ static unsigned char *edit_package(Workbook *book, size_t *length) {
       break;
     }
     int index = -1;
+    const Pivot *records = NULL, *cache = NULL;
     for (int i = 0; i < base->count; i++) {
+      for (const Pivot *p = book->sheets[i]->pivots; p; p = p->next) {
+        if (!strcmp(name, p->cache_path + (*p->cache_path == '/'))) {
+          cache = p;
+          pending--;
+        }
+        const char *target = p->records_path;
+        if (target && !strcmp(name, target + (*target == '/'))) {
+          if (records && strcmp(records->cache_path, p->cache_path)) {
+            dst.failed = 1;
+          }
+          records = p;
+          pending--;
+        }
+      }
       const char *path = book->sheets[i]->xlsx_part;
       if (!strcmp(name, path + (*path == '/'))) {
         if (index >= 0) {
@@ -450,7 +729,17 @@ static unsigned char *edit_package(Workbook *book, size_t *length) {
         index = i;
       }
     }
-    if (index >= 0) {
+    if (records || cache) {
+      XmlText body = {0};
+      xml_start(xml, bytes, entry->size, xlsx_spaces);
+      if (index >= 0 || (records && cache) || xml->bytes != bytes ||
+          !(records ? edit_records(book, records, xml, &body)
+                    : edit_cache(book, cache, xml, &body))) {
+        dst.failed = 1;
+      }
+      xml_finish(xml);
+      part(&dst, name, &body);
+    } else if (index >= 0) {
       sheets++;
       XmlText body = {0};
       xml_start(xml, bytes, entry->size, xlsx_spaces);
@@ -483,7 +772,7 @@ static unsigned char *edit_package(Workbook *book, size_t *length) {
     }
     free(bytes);
   }
-  if (sheets != base->count || accounted != book->xlsx_length) {
+  if (pending || sheets != base->count || accounted != book->xlsx_length) {
     dst.failed = 1;
   }
   free(xml);
