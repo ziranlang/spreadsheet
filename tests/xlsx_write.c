@@ -22,6 +22,14 @@ int main(int argc, char **argv) {
     assert(feof(input) && !fclose(input));
     Workbook *external = workbook_open(NULL, source, n, NULL);
     assert(external);
+    if (!strcmp(argv[3], "omitted")) {
+      refused(external);
+      set(external, 0, 0, 0, "42");
+      refused(external);
+      workbook_free(external);
+      free(source);
+      return 0;
+    }
     unsigned char *same = workbook_save(external, WORKBOOK_XLSX, &size);
     assert(same && size == n && !memcmp(same, source, n));
     free(same);

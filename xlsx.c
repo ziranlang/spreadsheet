@@ -1124,16 +1124,19 @@ static bool read_worksheet(SheetInput *of) {
           workbook_add_merge(in->book, sheet, &area);
         }
       }
-    } else if (named(in, "extLst")) {
-      /* MS-XLSX 2.6.2. An extension may amend a classic rule or carry the
-       * only copy of it. Keep the classic rule, but report the skipped part. */
-      while (xml_child(in->xml, 2)) {
-        if (named(in, "ext")) {
-          while (xml_child(in->xml, 3)) {
-            if (xml_is(in->xml, X14, "conditionalFormattings")) {
-              in->book->xlsx_omissions |= OMIT_CONDITIONAL;
-            }
-          }
+    } else if (named(in, "extLst") || xml_is(in->xml, COMPAT, "AlternateContent")) {
+      /* MS-XLSX 2.6.2 and ECMA-376 Part 3. A choice can wrap the extension
+       * list or its contents. Inspect skipped branches without applying both
+       * the newer rule and its fallback. Keep ordinary sibling rules. */
+      while (in->xml->depth > 1) {
+        XmlEvent event = xml_next(in->xml);
+        if (event == XML_FAILED || event == XML_END) {
+          return false;
+        }
+        if (event == XML_OPEN && (xml_is(in->xml, X14, "conditionalFormattings") ||
+                                  xml_is(in->xml, X14, "conditionalFormatting") ||
+                                  named(in, "conditionalFormatting"))) {
+          in->book->xlsx_omissions |= OMIT_CONDITIONAL;
         }
       }
     } else if (named(in, "conditionalFormatting")) {
