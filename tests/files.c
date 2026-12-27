@@ -244,6 +244,14 @@ static void show_omission(void *state, const char *name, size_t length) {
   fputc('\n', state);
 }
 
+static void plot_value(void *state, const FormulaValue *value, const char *text, size_t length) {
+  (void)state;
+  (void)text;
+  (void)length;
+  if (value->kind == FORMULA_NUMBER) printf(" %.15g", value->as.number);
+  else printf(" -");
+}
+
 int main(int count, char **args) {
   WorkbookHost host = {NULL, noon, NULL, NULL, NULL};
   FILE *file = count > 1 ? fopen(args[1], "rb") : NULL;
@@ -264,6 +272,44 @@ int main(int count, char **args) {
   if (!book) {
     printf("refused: %s\n", problem);
     return count == 3 && !strcmp(args[2], "--refuse-gnumeric");
+  }
+  if (count == 3 && !strcmp(args[2], "--plot-values")) {
+    for (int at = 0; at < workbook_object_count(book, 0); at++) {
+      WorkbookChart *chart = workbook_chart(book, workbook_object(book, 0, at));
+      if (!chart) continue;
+      for (int p = 0; p < chart->count; p++) {
+        WorkbookPlot *plot = chart->plots + p;
+        for (int i = 0; i < plot->count; i++) {
+          WorkbookSeries *row = plot->series + i;
+          printf("%d %d", plot->kind, row->point_count);
+          workbook_chart_values(book, 0, row->values, plot_value, NULL);
+          puts("");
+        }
+      }
+      workbook_chart_free(chart);
+    }
+    workbook_free(book);
+    return 0;
+  }
+  if (count == 3 && !strcmp(args[2], "--visuals")) {
+    for (int col = 0; col < 8; col++) {
+      for (int row = 0; row < 13; row++) {
+        WorkbookVisual v = workbook_visual(book, 0, row, col);
+        if (v.icon_set) printf("%c%d %s %d\n", 'A' + col, row + 1, v.icon_set, v.icon);
+        if (v.bar_color) printf("%c%d %08x %.4g %.4g\n", 'A' + col, row + 1,
+                                v.bar_color, v.bar_start, v.bar_end);
+      }
+    }
+    workbook_free(book);
+    return 0;
+  }
+  if (count == 3 && !strcmp(args[2], "--ratings")) {
+    for (int i = 0; i < 3; i++) {
+      WorkbookVisual v = workbook_visual(book, 0, i, 0);
+      printf("%s %d %d %08x\n", v.icon_set ? v.icon_set : "-", v.icon, v.hide_value, v.fill);
+    }
+    workbook_free(book);
+    return 0;
   }
   if (count == 3 && !strcmp(args[2], "--stars")) {
     for (int i = 0; i < 3; i++) {

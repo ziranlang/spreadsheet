@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Read simple Excel waterfalls and three-star rules while blocking unsafe XLSX saves.
+- Read Excel chart caches, waterfall totals, statistical charts, ratings, color scales and data bars. Keep unsafe XLSX saves blocked.
 - Keep closed workbooks, discarded undo steps and old copies from changing their replacements.
 
 - Write standard Gnumeric XML without a false application version and refuse saves that need private extensions.

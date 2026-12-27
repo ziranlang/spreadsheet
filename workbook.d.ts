@@ -220,6 +220,10 @@ export interface ChartAxis {
 }
 
 export interface ChartPlot {
+  binWidth?: number;
+  binCount?: number;
+  leftClosed?: boolean;
+  inclusiveQuartiles?: boolean;
   kind: string;
   grouping: string;
   second: boolean;

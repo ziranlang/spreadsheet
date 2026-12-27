@@ -501,62 +501,201 @@ static void read_chart(Input *in) {
   }
 }
 
-/* ChartEx single-series waterfalls. Keep live worksheet formulas in the
- * chart model. A subtotal changes the accumulation and needs its own layout. */
-static const char *dimension_formula(Input *in) {
+/* MS-ODRAWXML 5.22. All sheets and defined names exist before drawings
+ * load. Prefer live ranges, including Excel's hidden _xlchart names. */
+static const char *chart_range(Input *in, const char *text, size_t length) {
+  Workbook *book = in->book;
+  for (int i = 0; book->names && i < book->names->count; i++) {
+    const Name *name = &book->names->items[i];
+    if (name->sheet < 0 && same_text(name->name, text) && name->formula) {
+      const FormulaTree *tree = name->formula->tree->tree;
+      text = tree->text + 1;
+      length = tree->length - 1;
+      break;
+    }
+  }
+  if (!length || length >= FORMULA_TEXT_LIMIT || strstr(text, "#REF!") || strchr(text, '[')) return NULL;
+  XmlText formula = {0};
+  xml_put(&formula, "=");
+  xlsx_plain_formula(&formula, text, length);
+  FormulaTree *tree = formula.failed ? NULL : formula_parse(formula.text, formula.length);
+  bool valid = tree && tree->reference_count > 0;
+  for (int i = 0; valid && i < tree->reference_count; i++) {
+    const FormulaReference *ref = &tree->references[i];
+    if (ref->sheet_length && workbook_find_sheet(book, tree->strings + ref->sheet, ref->sheet_length) < 0)
+      valid = false;
+  }
+  const char *result = valid ? workbook_text(book, formula.text, formula.length) : NULL;
+  formula_tree_free(tree);
+  xml_free(&formula);
+  return result;
+}
+
+/* Keep sparse indexes, text (including numeric-looking labels), and trailing
+ * gaps. Only numeric literals and escaped strings enter the array formula. */
+static const char *chart_level(Input *in, bool numeric) {
   XmlReader *xml = in->xml;
   int depth = xml->depth;
+  int64_t count = xml_integer(xml_get(xml, XML_NONE, "ptCount"), -1), next = 0;
+  if (count <= 0 || count > CHART_VALUES) return NULL;
+  XmlText cache = {0};
+  xml_put(&cache, "={");
   while (xml_child(xml, depth)) {
-    if (!xml_is(xml, CHART_EX, "f")) continue;
+    int64_t index = xml_integer(xml_get(xml, XML_NONE, "idx"), -1);
+    if (!xml_is(xml, CHART_EX, "pt") || index < next || index >= count) goto invalid;
+    while (next < index) xml_put(&cache, next++ ? ",#N/A" : "#N/A");
+    if (next++) xml_put(&cache, ",");
     size_t length;
-    const char *text = xml_content(xml, &length);
-    if (!text || !length) return NULL;
-    XmlText formula = {0};
-    xml_put(&formula, "=");
-    xlsx_plain_formula(&formula, text, length);
-    FormulaTree *tree = formula.failed ? NULL : formula_parse(formula.text, formula.length);
-    const char *result = tree ? workbook_text(in->book, formula.text, formula.length) : NULL;
-    formula_tree_free(tree);
-    xml_free(&formula);
+    const char *value = xml_content(xml, &length);
+    if (!value || length >= FORMULA_TEXT_LIMIT) goto invalid;
+    if (numeric) {
+      double number = xml_number(value, NAN);
+      if (!isfinite(number)) goto invalid;
+      char literal[FORMULA_NUMBER_TEXT];
+      formula_number_text(number, literal);
+      xml_put(&cache, literal);
+    } else {
+      put_quoted(&cache, value, length);
+    }
+    if (cache.failed || cache.length >= FORMULA_TEXT_LIMIT) goto invalid;
+  }
+  if (!next) goto invalid;
+  while (next++ < count) xml_put(&cache, ",#N/A");
+  xml_put(&cache, "}");
+  if (!cache.failed && cache.length <= FORMULA_TEXT_LIMIT) {
+    const char *result = workbook_text(in->book, cache.text, cache.length);
+    xml_free(&cache);
     return result;
   }
+invalid:
+  xml_free(&cache);
   return NULL;
 }
 
-static void read_waterfall(Input *in) {
+static const char *dimension_formula(Input *in) {
   XmlReader *xml = in->xml;
-  const char *values = NULL, *labels = NULL;
-  int64_t id = -1, source = -1;
-  bool series = false;
-  while (xml->depth) {
-    XmlEvent event = xml_next(xml);
-    if (event == XML_FAILED || event == XML_END) return;
-    if (event != XML_OPEN || xml->space != CHART_EX) continue;
-    if (xml_is(xml, CHART_EX, "data")) {
-      if (id >= 0) return;
-      id = xml_integer(xml_get(xml, XML_NONE, "id"), -1);
-    } else if (xml_is(xml, CHART_EX, "numDim") || xml_is(xml, CHART_EX, "strDim")) {
-      const char *type = xml_get(xml, XML_NONE, "type");
-      if (type && !strcmp(type, "val") && !values) values = dimension_formula(in);
-      else if (type && !strcmp(type, "cat") && !labels) labels = dimension_formula(in);
-      else return;
-    } else if (xml_is(xml, CHART_EX, "series")) {
-      const char *layout = xml_get(xml, XML_NONE, "layoutId");
-      if (series || !layout || strcmp(layout, "waterfall")) return;
-      series = true;
-    } else if (xml_is(xml, CHART_EX, "dataId")) {
-      source = xml_integer(value_of(in), -1);
-    } else if (xml_is(xml, CHART_EX, "idx") || xml_is(xml, CHART_EX, "subtotal")) {
-      return;
+  int depth = xml->depth;
+  bool numeric = xml_is(xml, CHART_EX, "numDim");
+  const char *result = NULL;
+  int levels = 0;
+  while (xml_child(xml, depth)) {
+    if (xml_is(xml, CHART_EX, "f")) {
+      size_t length;
+      const char *text = xml_content(xml, &length);
+      if (text) result = chart_range(in, text, length);
+    } else if (xml_is(xml, CHART_EX, "lvl")) {
+      if (++levels > 1) return NULL;
+      if (!result) result = chart_level(in, numeric);
     }
   }
-  if (!series || !values || id < 0 || source != id) return;
-  WorkbookPlot *plot = chart_add_plot(in->chart, CHART_WATERFALL);
-  WorkbookSeries *row = plot ? chart_add_series(in->book, plot) : NULL;
-  if (row) {
-    row->values = values;
-    row->labels = labels;
+  return result;
+}
+
+typedef struct {
+  int64_t id;
+  const char *values, *labels;
+} ChartData;
+
+static bool extended_series(Input *in, ChartData *data, int count) {
+  XmlReader *xml = in->xml;
+  int depth = xml->depth;
+  const char *layout = xml_get(xml, XML_NONE, "layoutId");
+  WorkbookPlot *plot = in->chart->count ? in->chart->plots : NULL;
+  if (same_text(layout, "paretoLine") && plot && plot->kind == CHART_HISTOGRAM &&
+      xml_integer(xml_get(xml, XML_NONE, "ownerIdx"), -1) == 0) {
+    plot->kind = CHART_PARETO;
+    return xml_skip(xml);
   }
+  static const char *const layouts[] = {"waterfall", "funnel", "clusteredColumn",
+                                        "paretoLine", "boxWhisker", "treemap", "sunburst"};
+  int kind = CHART_WATERFALL;
+  while (kind < CHART_KINDS && !same_text(layout, layouts[kind - CHART_WATERFALL])) kind++;
+  if (kind == CHART_KINDS || kind == CHART_PARETO ||
+      (plot && (kind != CHART_BOX || plot->kind != CHART_BOX))) return false;
+  if (!plot) plot = chart_add_plot(in->chart, kind);
+  WorkbookSeries *row = plot ? chart_add_series(in->book, plot) : NULL;
+  if (!row) return false;
+  bool binning = false;
+  while (xml->depth >= depth) {
+    XmlEvent event = xml_next(xml);
+    if (event == XML_FAILED || event == XML_END) return false;
+    if (event != XML_OPEN || xml->space != CHART_EX) continue;
+    if (xml_is(xml, CHART_EX, "dataId")) {
+      int64_t id = xml_integer(value_of(in), -1);
+      for (int i = 0; i < count; i++) {
+        if (data[i].id == id) {
+          row->values = data[i].values;
+          row->labels = data[i].labels;
+          break;
+        }
+      }
+    } else if (xml_is(xml, CHART_EX, "subtotals")) {
+      int parent = xml->depth;
+      while (xml_child(xml, parent)) {
+        int64_t index = xml_integer(value_of(in), -1);
+        if (kind != CHART_WATERFALL || !xml_is(xml, CHART_EX, "idx") || index < 0 ||
+            index >= CHART_VALUES || row->point_count >= CHART_VALUES) return false;
+        chart_add_point(in->book, row, (int32_t)index, 0x728195ff);
+      }
+    } else if (xml_is(xml, CHART_EX, "visibility")) {
+      row->show_values |= xml_true(xml_get(xml, XML_NONE, "value"), false);
+    } else if (xml_is(xml, CHART_EX, "statistics")) {
+      plot->inclusive_quartiles = same_text(xml_get(xml, XML_NONE, "quartileMethod"), "inclusive");
+    } else if (xml_is(xml, CHART_EX, "binning")) {
+      binning = true;
+      if (xml_get(xml, XML_NONE, "underflow") || xml_get(xml, XML_NONE, "overflow")) return false;
+      plot->left_closed = same_text(xml_get(xml, XML_NONE, "intervalClosed"), "l");
+    } else if (xml_is(xml, CHART_EX, "binSize")) {
+      plot->bin_width = xml_number(value_of(in), 0);
+      if (!isfinite(plot->bin_width) || plot->bin_width <= 0) return false;
+    } else if (xml_is(xml, CHART_EX, "binCount")) {
+      int64_t n = xml_integer(value_of(in), 0);
+      if (n <= 0 || n > CHART_VALUES) return false;
+      plot->bin_count = (int32_t)n;
+    }
+  }
+  return row->values && (kind != CHART_HISTOGRAM || binning);
+}
+
+static bool read_extended_chart(Input *in) {
+  XmlReader *xml = in->xml;
+  ChartData data[CHART_SERIES];
+  int count = 0;
+  while (xml->depth) {
+    XmlEvent event = xml_next(xml);
+    if (event == XML_FAILED || event == XML_END) return false;
+    if (event != XML_OPEN || xml->space != CHART_EX) continue;
+    if (xml_is(xml, CHART_EX, "data")) {
+      int64_t id = xml_integer(xml_get(xml, XML_NONE, "id"), -1);
+      if (count == CHART_SERIES || id < 0) return false;
+      ChartData *entry = &data[count++];
+      *entry = (ChartData){.id = id};
+      int parent = xml->depth;
+      while (xml_child(xml, parent)) {
+        const char *type = xml_get(xml, XML_NONE, "type");
+        if (same_text(type, "val") && !entry->values) entry->values = dimension_formula(in);
+        else if (same_text(type, "cat") && !entry->labels) entry->labels = dimension_formula(in);
+        else return false;
+      }
+    } else if (xml_is(xml, CHART_EX, "title") && xml->depth == 3) {
+      int parent = xml->depth;
+      while (xml_child(xml, parent)) {
+        if (!xml_is(xml, CHART_EX, "tx")) continue;
+        size_t length;
+        const char *text = xml_content(xml, &length);
+        if (text && length) {
+          XmlText title = {0};
+          xml_put(&title, "=");
+          put_quoted(&title, text, length);
+          if (!title.failed) in->chart->title = workbook_text(in->book, title.text, title.length);
+          xml_free(&title);
+        }
+      }
+    } else if (xml_is(xml, CHART_EX, "series") && !extended_series(in, data, count)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool xlsx_read_chart(Package *package, const XlsxLooks *looks, const char *part,
@@ -570,7 +709,7 @@ bool xlsx_read_chart(Package *package, const XlsxLooks *looks, const char *part,
   bool good = in.chart && package_open(package, part, xlsx_spaces);
   if (good && xml_is(in.xml, CHART_EX, "chartSpace")) {
     in.book->xlsx_omissions |= OMIT_CHART;
-    read_waterfall(&in);
+    good = read_extended_chart(&in);
   } else while (good && xml_child(in.xml, 1)) {
     if (named(&in, "chart")) {
       read_chart(&in);

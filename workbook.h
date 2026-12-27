@@ -258,6 +258,12 @@ typedef enum {
   CHART_SURFACE,
   CHART_SURFACE_3D,
   CHART_WATERFALL,
+  CHART_FUNNEL,
+  CHART_HISTOGRAM,
+  CHART_PARETO,
+  CHART_BOX,
+  CHART_TREEMAP,
+  CHART_SUNBURST,
   CHART_KINDS
 } WorkbookChartKind;
 
@@ -282,6 +288,7 @@ typedef struct {
   /* The line of a chart with areas or columns is their border. */
   bool line, markers, smooth, show_values, trend;
   double width;
+  /* For waterfalls only, these are the explicitly marked total bars. */
   WorkbookPoint *points;
   int32_t point_count, point_room;
 } WorkbookSeries;
@@ -298,6 +305,10 @@ typedef struct {
   double gap, overlap;
   /* The hole of a ring from 0 to 1 and where a pie starts, in degrees from the top. */
   double hole, angle;
+  /* ChartEx histogram boundaries, zero selects automatic binning. */
+  double bin_width;
+  int32_t bin_count;
+  bool left_closed, inclusive_quartiles;
   WorkbookSeries *series;
   int32_t count, room;
 } WorkbookPlot;

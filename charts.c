@@ -81,7 +81,13 @@ static const struct {
                   /* Private types keep the series roles through a native round trip. */
                   {"ZiranStockPlot", CHART_STOCK}, {"ZiranSurfacePlot", CHART_SURFACE},
                   {"ZiranSurface3DPlot", CHART_SURFACE_3D},
-                  {"ZiranWaterfallPlot", CHART_WATERFALL}};
+                  {"ZiranWaterfallPlot", CHART_WATERFALL},
+                  {"ZiranFunnelPlot", CHART_FUNNEL},
+                  {"ZiranHistogramPlot", CHART_HISTOGRAM},
+                  {"ZiranParetoPlot", CHART_PARETO},
+                  {"ZiranBoxPlot", CHART_BOX},
+                  {"ZiranTreeMapPlot", CHART_TREEMAP},
+                  {"ZiranSunburstPlot", CHART_SUNBURST}};
 
 static const char *const axis_roles[4] = {"X-Axis", "Y-Axis", "X-Axis", "Y-Axis"};
 
@@ -324,6 +330,12 @@ static void put_plot(XmlText *out, const WorkbookChart *chart, const WorkbookPlo
   if (kind == CHART_SURFACE || kind == CHART_SURFACE_3D) {
     put_flag(out, "ziran-filled", plot->filled);
   }
+  if (kind == CHART_HISTOGRAM || kind == CHART_PARETO) {
+    put_amount(out, "bin-width", plot->bin_width);
+    put_amount(out, "bin-count", plot->bin_count);
+    put_flag(out, "left-closed", plot->left_closed);
+  }
+  if (kind == CHART_BOX) put_flag(out, "inclusive-quartiles", plot->inclusive_quartiles);
   put_flag(out, "vary-style-by-element", plot->varied);
   for (int32_t at = 0; at < plot->count; at++) {
     put_series(out, plot, &plot->series[at], ++*number);
@@ -517,6 +529,14 @@ static void read_property(Input *in, const char *role, const char *name,
     } else if (!strcmp(name, "ziran-filled") &&
                (plot->kind == CHART_SURFACE || plot->kind == CHART_SURFACE_3D)) {
       plot->filled = yes;
+    } else if (!strcmp(name, "bin-width")) {
+      plot->bin_width = number;
+    } else if (!strcmp(name, "bin-count") && number > 0 && number <= CHART_VALUES) {
+      plot->bin_count = (int32_t)number;
+    } else if (!strcmp(name, "left-closed")) {
+      plot->left_closed = yes;
+    } else if (!strcmp(name, "inclusive-quartiles")) {
+      plot->inclusive_quartiles = yes;
     } else if (!strcmp(name, "vary-style-by-element")) {
       plot->varied = yes;
     } else if (!strcmp(name, "overlap-percentage")) {

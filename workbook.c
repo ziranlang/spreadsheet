@@ -835,7 +835,8 @@ static zx_value chart_series(Workbook *book, int32_t sheet,
 static zx_value chart_plot(Workbook *book, int32_t sheet, const WorkbookPlot *plot) {
   static const char *const kinds[CHART_KINDS] = {
       "columns", "bars",    "lines", "areas", "pie",     "ring",
-      "scatter", "bubbles", "radar", "stock", "surface", "surface3d", "waterfall"};
+      "scatter", "bubbles", "radar", "stock", "surface", "surface3d", "waterfall",
+      "funnel", "histogram", "pareto", "boxWhisker", "treemap", "sunburst"};
   static const char *const groupings[] = {"", "stacked", "percent"};
   zx_value item = zxv_object(), list = zxv_array();
   for (int32_t at = 0; at < plot->count; at++) {
@@ -850,6 +851,12 @@ static zx_value chart_plot(Workbook *book, int32_t sheet, const WorkbookPlot *pl
   put(item, "overlap", zxv_number(plot->overlap));
   put(item, "hole", zxv_number(plot->hole));
   put(item, "angle", zxv_number(plot->angle));
+  if (plot->kind == CHART_HISTOGRAM || plot->kind == CHART_PARETO) {
+    put(item, "binWidth", zxv_number(plot->bin_width));
+    put(item, "binCount", zxv_number(plot->bin_count));
+    put(item, "leftClosed", zxv_boolean(plot->left_closed));
+  }
+  if (plot->kind == CHART_BOX) put(item, "inclusiveQuartiles", zxv_boolean(plot->inclusive_quartiles));
   put(item, "series", list);
   return item;
 }

@@ -1,0 +1,49 @@
+"""Check local LibreOffice/core test workbooks without redistributing fixtures.
+
+Pass a directory holding the six chart2/qa/extras/data/xlsx and two
+sc/qa/unit/data/xlsx files below. Read their worksheet values separately
+from the chart importer. No network access or installed Excel is needed.
+"""
+from pathlib import Path
+import subprocess
+import sys
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+from openpyxl import load_workbook
+import run
+
+
+if __name__ == '__main__':
+    folder = Path(sys.argv[1])
+    reader, = run.build([run.HERE / 'files.c'])
+
+    def lines(path, option):
+        return subprocess.check_output([reader, path, option], text=True).splitlines()
+
+    for name, kind in [('waterfall', 12), ('waterfall2', 12), ('funnel1', 13),
+                       ('SimpleHistogram', 14), ('paretoLine', 15), ('boxWhisker', 16)]:
+        path = folder / (name + '.xlsx')
+        sheet = load_workbook(path, read_only=True, data_only=True).active
+        with ZipFile(path) as archive:
+            names = ET.fromstring(archive.read('xl/workbook.xml')).findall('.//{*}definedName')
+        expected = []
+        for ref in names:
+            if ref.get('name').startswith('_xlchart.'):
+                cells = sheet[ref.text.split('!')[1].replace('$', '')]
+                expected.append([kind, 0] + [cell.value for row in cells for cell in row])
+        actual = [list(map(float, line.split())) for line in lines(path, '--plot-values')]
+        assert actual and actual == expected, (name, actual, expected)
+        assert 'chart' in lines(path, '--omissions')
+        sheet.parent.close()
+    icons = folder / 'complex_icon_set.xlsx'
+    expected = [f'{col}{row} {icon} {index}' for col, icon, indexes in
+                [('B', '3Triangles', [0, 1, 1, 2]), ('D', '3Stars', [0, 1, 1, 2]),
+                 ('F', '5Boxes', range(5))] for row, index in enumerate(indexes, 2)]
+    assert lines(icons, '--visuals') == expected
+    bars = folder / 'databar.xlsx'
+    results = lines(bars, '--visuals')
+    assert len(results) == 20 and 'B6 ff0000ff 0.4 0' in results and 'B13 00ff00ff 0.5 1' in results
+    for path in (icons, bars):
+        assert 'conditionalFormatting' in lines(path, '--omissions')
+    print('Six independent ChartEx workbooks, 13 ratings and 20 data bars passed')

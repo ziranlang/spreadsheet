@@ -55,11 +55,20 @@ def fixture(path, content, chart=False):
             OFFICE + '/chartEx', 'http://schemas.microsoft.com/office/2014/relationships/chartEx')
         parts['xl/charts/c.xml'] = (f'<chartSpace xmlns="{CX}"><chartData/><chart><plotArea>'
             '<plotAreaRegion><series layoutId="waterfall"/></plotAreaRegion></plotArea></chart></chartSpace>')
-        if chart == 'live':
+        if isinstance(chart, str):
             parts['xl/charts/c.xml'] = parts['xl/charts/c.xml'].replace('<chartData/>',
                 '<chartData><data id="4"><strDim type="cat"><f>Sheet!$B$1:$B$3</f></strDim>'
                 '<numDim type="val"><f>Sheet!$A$1:$A$3</f></numDim></data></chartData>').replace(
                 'layoutId="waterfall"/>', 'layoutId="waterfall"><dataId val="4"/></series>')
+        if chart == 'cached':
+            parts['xl/charts/c.xml'] = parts['xl/charts/c.xml'].replace(
+                '<f>Sheet!$A$1:$A$3</f>', '<f>Missing!$A$1:$A$4</f><lvl ptCount="4">'
+                '<pt idx="0">9</pt><pt idx="2">-2</pt><pt idx="3">7</pt></lvl>').replace(
+                '</series>', '<layoutPr><subtotals><idx val="3"/></subtotals></layoutPr></series>').replace(
+                '<f>Sheet!$B$1:$B$3</f>', '<lvl ptCount="4"><pt idx="0">001</pt>'
+                '<pt idx="3">Net &quot;total&quot;</pt></lvl>')
+        if chart in ('funnel', 'treemap', 'sunburst', 'boxWhisker'):
+            parts['xl/charts/c.xml'] = parts['xl/charts/c.xml'].replace('waterfall', chart)
         parts['[Content_Types].xml'] = parts['[Content_Types].xml'].replace(b'</Types>',
             b'<Override PartName="/xl/drawings/d.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>'
             b'<Override PartName="/xl/charts/c.xml" ContentType="application/vnd.ms-office.chartex+xml"/></Types>')
@@ -91,6 +100,44 @@ if __name__ == '__main__':
         fixture(path, '<drawing r:id="r1"/>', 'live')
         check(['chart'])
         subprocess.run([reader, path, '--waterfall'], check=True)
+        for kind, expected in [('cached', '12 1 9 - -2 7'), ('funnel', '13 0 7 -3 2'),
+                               ('boxWhisker', '16 0 7 -3 2'), ('treemap', '17 0 7 -3 2'),
+                               ('sunburst', '18 0 7 -3 2')]:
+            fixture(path, '<drawing r:id="r1"/>', kind)
+            check(['chart'])
+            actual = subprocess.check_output([reader, path, '--plot-values'], text=True).strip()
+            assert actual == expected, (kind, actual)
+        scale = ('<x14:cfRule type="colorScale" priority="2"><x14:colorScale>'
+                 '<x14:cfvo type="min"/><x14:cfvo type="max"/>'
+                 '<x14:color rgb="FFFF0000"/><x14:color rgb="FF0000FF"/>'
+                 '</x14:colorScale></x14:cfRule>')
+        for icon, indexes in [('3Triangles', [0, 2, 1]), ('5Boxes', [0, 4, 2])]:
+            rules = RULES.replace('"3Stars"', f'"{icon}" reverse="1" showValue="0"').replace(
+                '<xm:sqref>', scale + '<xm:sqref>')
+            if icon == '5Boxes':
+                rules = rules[:rules.index('<x14:cfvo')] + ''.join(
+                    f'<x14:cfvo type="percent"><xm:f>{i}</xm:f></x14:cfvo>'
+                    for i in range(0, 100, 20)) + rules[rules.index('</x14:iconSet>'):]
+            fixture(path, rules)
+            check(['conditionalFormatting'])
+            actual = subprocess.check_output([reader, path, '--ratings'], text=True).splitlines()
+            assert actual == [f'{icon} {n} 1 {color}' for n, color in zip(indexes,
+                              ['0000ffff', 'ff0000ff', '800080ff'])], actual
+        bar = ('<conditionalFormatting sqref="A1:A3"><cfRule type="dataBar" priority="1">'
+               '<dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF0000FF"/></dataBar>'
+               '<extLst><ext><x14:id>bar</x14:id></ext></extLst></cfRule></conditionalFormatting>'
+               '<extLst><ext><x14:conditionalFormattings><x14:conditionalFormatting>'
+               '<x14:cfRule type="dataBar" id="bar"><x14:dataBar minLength="0" maxLength="100">'
+               '<x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/>'
+               '<x14:negativeFillColor rgb="FFFF0000"/></x14:dataBar></x14:cfRule>'
+               '<xm:sqref>A1:A3</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings>'
+               '</ext></extLst>')
+        fixture(path, bar)
+        check(['conditionalFormatting'])
+        bars = subprocess.check_output([reader, path, '--visuals'], text=True).splitlines()
+        assert bars == ['A1 0000ffff 0.3 1', 'A2 ff0000ff 0.3 0', 'A3 0000ffff 0.3 0.5'], bars
+        subprocess.run([reader, path, saved, 'ods'], check=True, stdout=subprocess.DEVNULL)
+        assert subprocess.check_output([reader, saved, '--visuals'], text=True).splitlines() == bars
         fixture(path, RULES)
         check(['conditionalFormatting'])
         subprocess.run([reader, path, '--stars'], check=True)
@@ -119,4 +166,4 @@ if __name__ == '__main__':
             root = ET.fromstring(archive.read('content.xml'))
             styles = root.findall('.//{*}tableStyleInfo')
             assert {s.get('name') for s in styles if s.get('showRowStripes') == '1'} == names
-        print('ChartEx, two x14 layouts, 60 ODS table preset names and XLSX write guards passed')
+        print('Live and cached ChartEx, x14 icons, scales and bars, 60 ODS table preset names and XLSX write guards passed')

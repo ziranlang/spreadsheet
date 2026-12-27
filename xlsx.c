@@ -22,6 +22,8 @@ const XmlSpace xlsx_spaces[] = {
     {"http://schemas.openxmlformats.org/drawingml/2006/chart", "c", CHART},
     {"http://purl.oclc.org/ooxml/drawingml/chart", "c", CHART},
     {"http://schemas.microsoft.com/office/drawing/2014/chartex", "cx", CHART_EX},
+    {"http://schemas.microsoft.com/office/drawing/2015/9/8/chartex", "cx1", CHART_EX},
+    {"http://schemas.microsoft.com/office/drawing/2015/10/21/chartex", "cx2", CHART_EX},
     {"http://schemas.openxmlformats.org/markup-compatibility/2006", "mc", COMPAT},
     {"http://schemas.openxmlformats.org/package/2006/metadata/core-properties", "cp",
      CORE},
@@ -1152,7 +1154,7 @@ static bool read_worksheet(SheetInput *of) {
                                   named(in, "conditionalFormatting"))) {
           in->book->xlsx_omissions |= OMIT_CONDITIONAL;
           if (!fallback && xml_is(in->xml, X14, "conditionalFormatting")) {
-            xlsx_extended_icons(in->package, of->sheet);
+            xlsx_extended_visuals(in->package, &in->looks, of->sheet);
           }
         }
       }

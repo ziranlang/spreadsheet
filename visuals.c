@@ -32,7 +32,9 @@ struct Visual {
   bool valid;
   double value[5], min_length, max_length;
   bool inclusive[5], reverse, hide;
-  const char *set;
+  const char *set, *extension_id;
+  bool auto_low, auto_high, middle, rtl;
+  uint32_t negative;
   uint32_t colors[3];
   /* The thresholds are shared by all ranges of a rule. */
   uint64_t generation;
@@ -156,7 +158,16 @@ static bool read_visual(Loader *loader, XmlReader *xml, Package *package, XlsxLo
   int depth = xml->depth, colors = 0;
   v->kind = kind;
   v->priority = priority;
-  v->hide = !xml_true(attr_visual(xml, "showValue"), true);
+  v->hide = !xml_true(attr_visual(xml, "showValue"), !v->hide);
+  if (kind == BAR) {
+    const char *axis = attr_visual(xml, "axisPosition");
+    if (axis && !same_text(axis, "automatic") && !same_text(axis, "middle")) return false;
+    v->middle = same_text(axis, "middle");
+    v->rtl = same_text(attr_visual(xml, "direction"), "rightToLeft");
+    v->negative = xml_integer(attr_visual(xml, "negativeRgba"), 0);
+    v->auto_low = xml_true(attr_visual(xml, "autoLow"), false);
+    v->auto_high = xml_true(attr_visual(xml, "autoHigh"), false);
+  }
   v->reverse = xml_true(attr_visual(xml, "reverse"), false);
   v->min_length = xml_number(attr_visual(xml, "minLength"), 10);
   v->max_length = xml_number(attr_visual(xml, "maxLength"), 90);
@@ -169,8 +180,13 @@ static bool read_visual(Loader *loader, XmlReader *xml, Package *package, XlsxLo
       set = "3TrafficLights1";
     }
     if (space == X14 && xml_true(attr_visual(xml, "custom"), false)) return false;
-    v->set = space != MAIN && !strcmp(set, "3Stars") ? "3Stars" : xlsx_icon_set(set);
-    if (space == X14 && strcmp(set, "3Stars")) return false;
+    v->set = xlsx_icon_set(set);
+    if (space != MAIN) {
+      static const char *const extended[] = {"3Stars", "3Triangles", "5Boxes"};
+      for (int i = 0; i < 3; i++) {
+        if (!strcmp(set, extended[i])) v->set = extended[i];
+      }
+    }
     if (!v->set) {
       return false;
     }
@@ -179,6 +195,13 @@ static bool read_visual(Loader *loader, XmlReader *xml, Package *package, XlsxLo
     if (xml_is(xml, space, "cfvo") && v->count < 5) {
       int i = v->count++, t = 0;
       const char *type = attr_visual(xml, "type");
+      if (space == X14 && kind == BAR && same_text(type, "autoMin")) {
+        v->auto_low = true;
+        type = "min";
+      } else if (space == X14 && kind == BAR && same_text(type, "autoMax")) {
+        v->auto_high = true;
+        type = "max";
+      }
       while (type && t <= EXPRESSION && strcmp(type, limits[t])) {
         t++;
       }
@@ -188,7 +211,8 @@ static bool read_visual(Loader *loader, XmlReader *xml, Package *package, XlsxLo
       v->type[i] = t;
       v->inclusive[i] = xml_true(attr_visual(xml, "gte"), true);
       const char *val = attr_visual(xml, "val");
-      if (space == X14 && t >= NUMBER) {
+      if (space == X14) val = attr_visual(xml, "value");
+      if (space == X14 && !val && t >= NUMBER) {
         size_t length;
         if (!xml_child(xml, depth + 1) || !xml_is(xml, EXCEL_MAIN, "f")) return false;
         val = xml_content(xml, &length);
@@ -227,7 +251,12 @@ static bool read_visual(Loader *loader, XmlReader *xml, Package *package, XlsxLo
         return false;
       }
       v->value[i] = x;
-    } else if (kind != ICON && xml_is(xml, space, "color") && colors < 3) {
+    } else if (space == X14 && kind == BAR && xml_is(xml, space, "negativeFillColor")) {
+      v->negative = xlsx_color(package, looks, 0);
+    } else if (space == X14 && kind == BAR && xml_is(xml, space, "axisColor")) {
+      continue;
+    } else if (kind != ICON && colors < 3 &&
+               xml_is(xml, space, space == X14 && kind == BAR ? "fillColor" : "color")) {
       int64_t c = package ? (int64_t)xlsx_color(package, looks, 0)
                           : xml_integer(attr_visual(xml, "rgba"), 0);
       if (c <= 0 || c > UINT32_MAX) {
@@ -238,6 +267,7 @@ static bool read_visual(Loader *loader, XmlReader *xml, Package *package, XlsxLo
       return false;
     }
   }
+  if (kind == BAR && !colors && v->colors[0]) colors = 1;
   if (kind == ICON  ? (colors || v->count != v->set[0] - '0')
       : kind == BAR ? (colors != 1 || v->count != 2)
                     : (colors < 2 || colors != v->count)) {
@@ -247,23 +277,56 @@ static bool read_visual(Loader *loader, XmlReader *xml, Package *package, XlsxLo
 }
 
 /* MS-XLSX puts xm:sqref after the rules. Delay attaching until it is known. */
-void xlsx_extended_icons(Package *package, Sheet *sheet) {
+void xlsx_extended_visuals(Package *package, XlsxLooks *looks, Sheet *sheet) {
   XmlReader *xml = package->xml;
   int depth = xml->depth;
-  Visual rule = {.sheet = -1};
-  bool ready = false;
+  Visual *pending = NULL;
   while (xml_child(xml, depth)) {
     if (xml_is(xml, X14, "cfRule")) {
       const char *type = attr_visual(xml, "type");
       int64_t priority = xml_integer(attr_visual(xml, "priority"), 0);
-      if (ready || !type || strcmp(type, "iconSet") || priority <= 0 ||
-          !xml_child(xml, depth + 1) || !xml_is(xml, X14, "iconSet") ||
-          !read_visual(package->loader, xml, package, NULL, &rule, X14, ICON, priority)) return;
-      ready = true;
-    } else if (ready && xml_is(xml, EXCEL_MAIN, "sqref")) {
+      int kind = same_text(type, "iconSet") ? ICON : same_text(type, "colorScale") ? SCALE
+                       : same_text(type, "dataBar") ? BAR : -1;
+      Visual rule = {.sheet = -1, .next = pending};
+      /* Excel stores the positive fill and priority in the base rule. */
+      const char *id = attr_visual(xml, "id");
+      if (kind == BAR && id) {
+        for (Visual *base = sheet->visuals; base; base = base->next) {
+          if (base->kind == BAR && same_text(base->extension_id, id)) {
+            priority = base->priority;
+            rule.extension_id = base->extension_id;
+            rule.colors[0] = base->colors[0];
+            rule.hide = base->hide;
+            break;
+          }
+        }
+      }
+      if (kind < 0 || priority <= 0 || !xml_child(xml, depth + 1) ||
+          !xml_is(xml, X14, kinds[kind])) continue;
+      if (read_visual(package->loader, xml, package, looks, &rule, X14, kind, priority) &&
+          loader_room(package->loader, sizeof rule)) {
+        pending = allocate_visual(package->book, 0);
+        if (!pending) return;
+        *pending = rule;
+      }
+    } else if (pending && xml_is(xml, EXCEL_MAIN, "sqref")) {
       size_t length;
       const char *areas = xml_content(xml, &length);
-      if (areas) attach_visual(package->loader, sheet, areas, &rule);
+      for (; areas && pending; pending = pending->next) {
+        if (!attach_visual(package->loader, sheet, areas, pending)) return;
+        /* Keep one rule through ODS, where the order reverses on reload. */
+        if (pending->extension_id) {
+          Visual *merged = sheet->visuals;
+          for (Visual **link = &merged->next; *link; link = &(*link)->next) {
+            Visual *base = *link;
+            if (base->extension_id == pending->extension_id && base->ranges == merged->ranges &&
+                !memcmp(base->areas, merged->areas, base->ranges * sizeof *base->areas)) {
+              *link = base->next;
+              break;
+            }
+          }
+        }
+      }
       return;
     }
   }
@@ -285,8 +348,19 @@ bool xlsx_visual(Package *package, XlsxLooks *looks, Sheet *sheet, const char *a
   while (xml_child(xml, depth)) {
     for (int k = 0; k < 3; k++) {
       if (!strcmp(type, kinds[k]) && xml_is(xml, MAIN, type)) {
-        return parse_visual(package->loader, sheet, xml, package, looks, areas, k,
-                            order);
+        if (!parse_visual(package->loader, sheet, xml, package, looks, areas, k, order)) return false;
+        if (k == BAR) {
+          while (xml->depth >= depth) {
+            XmlEvent event = xml_next(xml);
+            if (event == XML_FAILED || event == XML_END) return false;
+            if (event == XML_OPEN && xml_is(xml, X14, "id")) {
+              size_t length;
+              const char *id = xml_content(xml, &length);
+              if (id) sheet->visuals->extension_id = workbook_text(package->book, id, length);
+            }
+          }
+        }
+        return true;
       }
     }
   }
@@ -333,6 +407,11 @@ void put_visuals(XmlText *out, const Sheet *sheet) {
       xml_put_attribute(out, "iconSet", v->set);
     }
     if (v->kind == BAR) {
+      if (v->negative) xml_put_integer(out, "negativeRgba", v->negative);
+      if (v->auto_low) xml_put_attribute(out, "autoLow", "1");
+      if (v->auto_high) xml_put_attribute(out, "autoHigh", "1");
+      if (v->middle) xml_put_attribute(out, "axisPosition", "middle");
+      if (v->rtl) xml_put_attribute(out, "direction", "rightToLeft");
       xml_put_number(out, "minLength", v->min_length);
       xml_put_number(out, "maxLength", v->max_length);
     }
@@ -448,10 +527,10 @@ static bool thresholds(Workbook *book, int32_t sheet, Visual *v) {
       break;
     }
     case LOW:
-      x = lo;
+      x = v->auto_low ? fmin(0, lo) : lo;
       break;
     case HIGH:
-      x = hi;
+      x = v->auto_high ? fmax(0, hi) : hi;
       break;
     case PERCENT:
       x = (1 - p) * lo + p * hi;
@@ -533,7 +612,12 @@ WorkbookVisual workbook_visual(Workbook *book, int32_t sheet, int32_t row,
     if (v->kind == BAR && !result.bar_color) {
       double zero = fraction(0, t[0], t[1]), end = fraction(x, t[0], t[1]);
       double base = v->min_length / 100, extent = v->max_length / 100 - base;
-      result.bar_color = v->colors[0];
+      if (v->middle) {
+        zero = 0.5;
+        double span = fmax(fabs(t[0]), fabs(t[1]));
+        end = span ? 0.5 + 0.5 * fmax(-1, fmin(1, x / span)) : zero;
+      }
+      result.bar_color = x < 0 && v->negative ? v->negative : v->colors[0];
       result.hide_value |= v->hide;
       result.bar_start = zero;
       result.bar_end = zero + (end - zero) * extent +
@@ -541,6 +625,10 @@ WorkbookVisual workbook_visual(Workbook *book, int32_t sheet, int32_t row,
                         : x > 0 ? 1 - zero
                                 : 0) *
                            base;
+      if (v->rtl) {
+        result.bar_start = 1 - result.bar_start;
+        result.bar_end = 1 - result.bar_end;
+      }
     }
   }
   return result;

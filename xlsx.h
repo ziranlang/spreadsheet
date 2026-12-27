@@ -88,7 +88,7 @@ typedef struct {
 void xlsx_read_table(Package *package, Sheet *sheet, const XlsxLooks *looks);
 void xlsx_read_table_styles(Package *package, XlsxLooks *looks);
 const char *xlsx_icon_set(const char *set);
-void xlsx_extended_icons(Package *package, Sheet *sheet);
+void xlsx_extended_visuals(Package *package, XlsxLooks *looks, Sheet *sheet);
 bool xlsx_visual(Package *package, XlsxLooks *looks, Sheet *sheet, const char *areas,
                  const char *type, int64_t order);
 bool xlsx_read_looks(Package *package, const char *theme, const char *styles,

@@ -491,7 +491,7 @@ static void put_table(const Output *of, XmlText *to) {
 void ods_write_chart(OdsOutput *out, int32_t sheet, const WorkbookChart *chart,
                      const char *name, double width, double height) {
   for (int i = 0; i < chart->count; i++) {
-    if (chart->plots[i].kind == CHART_WATERFALL) {
+    if (chart->plots[i].kind >= CHART_WATERFALL) {
       out->zip.failed = 1;
       return;
     }
