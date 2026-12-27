@@ -17,7 +17,7 @@
 
 - Refresh ATL_LAST formulas and dependent cells when a host supplies a tag feed.
 - Update overlapping filters after edits, paste and changes to formulas on other sheets.
-- Open overlapping Excel rule ranges, grouped shapes and package-linked pictures.
+- Use less memory for sparse Excel rules and open overlapping ranges, groups and linked pictures.
 - Refresh Excel pivot results after source edits, including after Gnumeric and ODS saves.
 - Recalculate sparse and array what-if tables, logarithmic fits, normality tests and time series after edits.
 - Report known Excel import omissions and recalculate additional scientific and matrix functions.

@@ -355,7 +355,7 @@ static bool read_file(Loader *loader, const unsigned char *bytes, size_t length)
       loader->problem = "The file is not a workbook";
       loader->book->xlsx_source = !package_has(&package, "content.xml");
       good = loader->book->xlsx_source ? workbook_read_xlsx(loader, &package)
-                                      : workbook_read_ods(loader, &package);
+                                       : workbook_read_ods(loader, &package);
     }
     package_finish(&package);
     return good;
@@ -438,7 +438,9 @@ unsigned char *workbook_save(Workbook *book, WorkbookFormat format, size_t *leng
   XmlText text = {NULL, 0, 0, false};
   unsigned char *bytes = NULL;
   *length = 0;
-  if (format == WORKBOOK_XLSX) return workbook_write_xlsx(book, length);
+  if (format == WORKBOOK_XLSX) {
+    return workbook_write_xlsx(book, length);
+  }
   if (format == WORKBOOK_ODS) {
     workbook_write_ods(book, &bytes, length);
   } else if (workbook_write_gnumeric(book, &text)) {
@@ -707,6 +709,17 @@ void loader_looks(Loader *loader, Sheet *sheet, const Paints *paints,
     workbook_paint(book, &sheet->looks, paints->items, paints->count);
   }
   if (!rules->count) {
+    return;
+  }
+  /* A single rule replaces the same field in every covered look, including
+   * where its ranges overlap. Avoid building a second sheet of rule nodes. */
+  if (rules->count == 1 && strlen(rules->items[0].rules) <= RULE_BYTES) {
+    const char *areas = rules->items[0].areas;
+    WorkbookArea area;
+    while (!book->failed && (areas = next_area(areas, &area))) {
+      workbook_change_looks(book, &sheet->looks, &area, look_with_rules,
+                            rules->items[0].rules);
+    }
     return;
   }
   RuleLayer layer, *state = &layer;

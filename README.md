@@ -7,6 +7,9 @@ undo and files. Formulas come from `ziran/formula`, which follows OpenFormula.
 - `openWorkbook(bytes, name?)` opens `.gnumeric`, `.xlsx`, `.ods` and CSV files. The name
   decides about CSV (`.csv`, `.tsv`, `.tab` and `.txt`), everything else shows in the
   bytes. A file that can't be read throws an `Error` that says why.
+- `sheetLayout(sheet, limit)` returns sparse cells, style rectangles, row and
+  column spans, defaults and merged areas. It returns `null` if their combined
+  record count exceeds the limit. Empty space between records costs no entries.
 - `fileBytes(name)` returns the document as a `.gnumeric`, `.ods`, `.xlsx` or `.csv` file.
   CSV holds the first sheet. A `null` result means the writer cannot safely
   encode the document. Leave the destination untouched in that case.

@@ -224,6 +224,13 @@ static bool same_line(const Line *left, const Line *right) {
   return true;
 }
 
+static Line *hold_line(Line *line) {
+  if (line) {
+    line->references++;
+  }
+  return line;
+}
+
 /* Adds rows up to LAST and takes LINE over. */
 static bool add_band(Workbook *book, Looks *looks, int32_t last, Line *line) {
   if (looks->count && same_line(looks->bands[looks->count - 1].line, line)) {
@@ -238,16 +245,17 @@ static bool add_band(Workbook *book, Looks *looks, int32_t last, Line *line) {
     drop_line(line);
     return false;
   }
+  /* Alternating formatted and plain rows can share one immutable line. */
+  if (line && looks->count >= 2) {
+    Line *earlier = looks->bands[looks->count - 2].line;
+    if (line != earlier && same_line(line, earlier)) {
+      drop_line(line);
+      line = hold_line(earlier);
+    }
+  }
   looks->bands[looks->count].last = last;
   looks->bands[looks->count++].line = line;
   return true;
-}
-
-static Line *hold_line(Line *line) {
-  if (line) {
-    line->references++;
-  }
-  return line;
 }
 
 static Line *new_line(Workbook *book, int32_t room) {

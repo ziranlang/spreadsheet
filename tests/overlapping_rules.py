@@ -36,7 +36,11 @@ if __name__ == '__main__':
     tool, = run.build([run.HERE / 'files.c'])
     nested = regions(tool, hostile.XLSX['rules'])
     assert nested == [(0, 4998, ['A1>1'])], nested[:3]
+    alternating = hostile.rule(' '.join(f'A{row}' for row in range(1, 4096, 2)))
+    sparse = regions(tool, hostile.xlsx(alternating))
+    assert sparse == [(row, row, ['A1>1']) for row in range(0, 4096, 2)], sparse[:3]
     repeated = hostile.rule('A1:A4 A1:A2')
+    assert regions(tool, hostile.xlsx(repeated)) == [(0, 3, ['A1>1'])]
     different = hostile.rule('A1:A2').replace('&gt;1', '&gt;2')
     later = hostile.rule('A1:A2').replace('priority="1"', 'priority="2"')
     mixed = regions(tool, hostile.xlsx(later + repeated + different))
