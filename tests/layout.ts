@@ -30,3 +30,20 @@ if (!book.sheetLayout(0, 10)?.features.includes("arrayFormula")) {
 }
 book.free();
 console.log("Sparse layout passed");
+
+const plain = createWorkbook()!;
+plain.setName("Sheet_Title", `="${plain.sheetName(0)}"`, 0);
+plain.setName("Print_Area", "=#REF!", 0);
+if (plain.sheetLayout(0, 2)?.features.length !== 0) {
+  throw new Error("Default print metadata on a plain sheet");
+}
+plain.setCell(0, 0, 0, "=Sheet_Title");
+if (!plain.sheetLayout(0, 2)?.features.includes("definedNames")) {
+  throw new Error("Used sheet title would be lost");
+}
+plain.setCell(0, 0, 0, "1");
+plain.setName("Print_Area", "=A1:B2", 0);
+if (!plain.sheetLayout(0, 2)?.features.includes("definedNames")) {
+  throw new Error("Explicit print area would be lost");
+}
+plain.free();

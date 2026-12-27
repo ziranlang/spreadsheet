@@ -272,6 +272,46 @@ static zx_value axis_layout(const Sizes *sizes) {
   return list;
 }
 
+/* Gnumeric creates these local names even for a plain CSV import. Their
+ * default values already follow from the sheet title and an unset print area.
+ * They still matter if a cell refers to them, including via INDIRECT. */
+static bool custom_names(const Workbook *book, const Sheet *sheet) {
+  for (int32_t i = 0; book->names && i < book->names->count; i++) {
+    const Name *name = &book->names->items[i];
+    if (name->sheet < 0) {
+      return true;
+    }
+    if (name->sheet != sheet->id) {
+      continue;
+    }
+    const FormulaTree *tree = name->formula->tree->tree;
+    if (!strcmp(name->name, "Print_Area") && !strcmp(tree->text, "=#REF!")) {
+      continue;
+    }
+    size_t length = strlen(sheet->name);
+    if (!strcmp(name->name, "Sheet_Title") && tree->length == length + 3 &&
+        tree->text[1] == '"' && tree->text[length + 2] == '"' &&
+        !memcmp(tree->text + 2, sheet->name, length)) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+static bool uses_names(const FormulaTree *tree) {
+  for (int32_t i = 0; i < tree->token_count; i++) {
+    const FormulaToken *token = &tree->tokens[i];
+    if (token->kind == FORMULA_TOKEN_NAME ||
+        (token->kind == FORMULA_TOKEN_FUNCTION &&
+         !formula_compare_text(tree->text + token->start, token->end - token->start,
+                               "INDIRECT", 8))) {
+      return true;
+    }
+  }
+  return tree->incomplete;
+}
+
 static zx_value sheet_layout(zx_value self, zx_value arguments) {
   Workbook *book = book_of(self);
   int32_t at = integer(arguments, 0), limit = integer(arguments, 1);
@@ -293,9 +333,12 @@ static zx_value sheet_layout(zx_value self, zx_value arguments) {
   }
   zx_value cells = zxv_array(), merges = zxv_array();
   Cursor cursor = workbook_cursor(&sheet->cells, NULL);
-  bool arrays = false, rich_text = false;
+  bool arrays = false, rich_text = false, names = custom_names(book, sheet);
   Cell *cell;
   while ((cell = workbook_next(&cursor))) {
+    if (!names && book->names && book->names->count && cell->formula) {
+      names = uses_names(cell->formula->tree->tree);
+    }
     arrays |= cell->part != NULL || (cell->formula && cell->formula->array);
     rich_text |= cell->marks && cell->marks[0] == '@';
     zxv_append(cells, zxv_record("row", zxv_number(cursor.row), "column",
@@ -332,7 +375,7 @@ static zx_value sheet_layout(zx_value self, zx_value arguments) {
   if (book->from_1904) {
     zxv_append(features, zxv_string("date1904"));
   }
-  if (book->names && book->names->count) {
+  if (names) {
     zxv_append(features, zxv_string("definedNames"));
   }
   zxv_set(result, zxv_string("features"), features);
