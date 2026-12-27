@@ -7,12 +7,15 @@ import base64
 import concurrent.futures
 import json
 import math
+import os
 import pathlib
 import subprocess
 
 import run
 
 ZIRAN = run.ROOT.parent.parent
+# A caller sharing the SDK can select its compiler without relinking it.
+COMPILER = pathlib.Path(os.environ.get("ZIRAN_COMPILER", ZIRAN / "ziran"))
 FOLDER = run.BUILD / "engines"
 ENGINES = ("zx", "native", "web")
 CASES = [run.FORMULA / "tests" / "cases" / f"{name}.txt" for name in ("everyday", "chosen")]
@@ -138,19 +141,19 @@ def build(name: str, text: str) -> None:
     (FOLDER / "web").mkdir(parents=True, exist_ok=True)
     source = FOLDER / f"{name}.ts"
     source.write_text(text)
-    command(ZIRAN / "ziran", "build", source, "--target", "zx", "-o", FOLDER / f"{name}.zx")
+    command(COMPILER, "build", source, "--target", "zx", "-o", FOLDER / f"{name}.zx")
 
 
 def on(engine: str, name: str) -> list[str]:
-    ziran, image = ZIRAN / "ziran", FOLDER / f"{name}.zx"
+    image = FOLDER / f"{name}.zx"
     if engine == "zx":
-        text = command(ziran, "run", image)
+        text = command(COMPILER, "run", image)
     elif engine == "native":
-        command(ziran, "build", image, "--target", "native", "-o", FOLDER / name)
+        command(COMPILER, "build", image, "--target", "native", "-o", FOLDER / name)
         text = command(FOLDER / name)
     else:
         web = FOLDER / "web" / name
-        command(ziran, "build", image, "--target", "web", "-o", web)
+        command(COMPILER, "build", image, "--target", "web", "-o", web)
         text = command("node", run.HERE / "browser.ts", web)
     lines = text.split("\n")
     return lines[: lines.index("end")] if "end" in lines else lines
