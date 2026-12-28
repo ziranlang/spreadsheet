@@ -365,6 +365,15 @@ int main(int count, char **args) {
     workbook_free(book);
     return 0;
   }
+  if (count == 3 && !strcmp(args[2], "--refuse-chart-exports")) {
+    WorkbookFormat formats[] = {WORKBOOK_XLSX, WORKBOOK_ODS, WORKBOOK_GNUMERIC};
+    for (int i = 0; i < 3; i++) {
+      bytes = workbook_save(book, formats[i], &length);
+      assert(!bytes && !length);
+    }
+    workbook_free(book);
+    return 0;
+  }
   if (count == 3 && !strcmp(args[2], "--refuse-gnumeric")) {
     bytes = workbook_save(book, WORKBOOK_GNUMERIC, &length);
     bool refused = !bytes && !length;

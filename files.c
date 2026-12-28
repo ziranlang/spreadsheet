@@ -438,6 +438,8 @@ unsigned char *workbook_save(Workbook *book, WorkbookFormat format, size_t *leng
   XmlText text = {NULL, 0, 0, false};
   unsigned char *bytes = NULL;
   *length = 0;
+  /* A rejected ChartEx object never reaches the per-format chart writers. */
+  if (book->omitted_chart_ex) return NULL;
   if (format == WORKBOOK_XLSX) {
     return workbook_write_xlsx(book, length);
   }

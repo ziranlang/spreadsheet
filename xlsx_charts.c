@@ -756,6 +756,7 @@ bool xlsx_read_chart(Package *package, const XlsxLooks *looks, const char *part,
   if (good && xml_is(in.xml, CHART_EX, "chartSpace")) {
     in.book->xlsx_omissions |= OMIT_CHART;
     good = read_extended_chart(&in);
+    if (!good || !in.chart->count) in.book->omitted_chart_ex = true;
   } else while (good && xml_child(in.xml, 1)) {
     if (named(&in, "chart")) {
       read_chart(&in);

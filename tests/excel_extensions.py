@@ -175,6 +175,7 @@ if __name__ == '__main__':
             check(['chart'])
             actual = subprocess.check_output([reader, path, '--plot-values'], text=True).strip()
             assert actual == expected, (kind, actual)
+            subprocess.run([reader, path, '--refuse-chart-exports'], check=True)
             if kind in ('regionMap', 'clearMap'):
                 geometry = subprocess.check_output([reader, path, '--geography'], text=True)
                 if kind == 'regionMap':

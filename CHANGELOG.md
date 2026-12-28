@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Read compressed and plain XML Excel region maps, chart data, waterfall totals, worksheet and cached hierarchies, histogram limits, custom ratings, color scales and data bars. Keep unsafe XLSX saves blocked.
+- Read compressed and plain XML Excel region maps, chart data, waterfall totals, worksheet and cached hierarchies, histogram limits, custom ratings, color scales and data bars. Block lossy workbook saves even when chart data is missing.
 - Keep closed workbooks, discarded undo steps and old copies from changing their replacements.
 
 - Write standard Gnumeric XML without a false application version and refuse saves that need private extensions.

@@ -296,6 +296,7 @@ struct Workbook {
   uint32_t edits;
   uint32_t xlsx_omissions;
   bool xlsx_source, xlsx_blocked;
+  bool omitted_chart_ex;
   WorkbookStep *xlsx_baseline;
   unsigned char *xlsx_bytes;
   size_t xlsx_length;
