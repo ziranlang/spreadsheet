@@ -28,7 +28,7 @@ RULES = ('<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}">'
          '</x14:conditionalFormattings></ext></extLst>')
 
 
-def geography():
+def geography(inline=False):
     def ring(start):
         digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
         result = '1,'
@@ -44,6 +44,8 @@ def geography():
     data = ''.join(f'<geoData entityName="{name}"><geoPolygons><geoPolygon pcaRings="{ring(i * 100000)}"/>'
                    '</geoPolygons></geoData>' for i, name in enumerate(['old', 'loss', 'gain']))
     clear = f'<clear xmlns="{CX}"><geoDataEntityQueryResults>{data}</geoDataEntityQueryResults></clear>'
+    if inline:
+        return clear
     return base64.b64encode(zlib.compress(clear.encode(), wbits=-15)).decode()
 
 
@@ -88,12 +90,21 @@ def fixture(path, content, chart=False):
                 '</series>', '<layoutPr><subtotals><idx val="3"/></subtotals></layoutPr></series>').replace(
                 '<f>Sheet!$B$1:$B$3</f>', '<lvl ptCount="4"><pt idx="0">001</pt>'
                 '<pt idx="3">Net &quot;total&quot;</pt></lvl>')
-        if chart in ('regionMap', 'brokenMap'):
-            encoded = geography() if chart == 'regionMap' else 'broken'
+        if chart in ('regionMap', 'brokenMap', 'clearMap', 'emptyMap', 'noMap', 'badRing'):
+            cache = {
+                'regionMap': f'<binary>{geography()}</binary>',
+                'brokenMap': '<binary>broken</binary>',
+                'clearMap': geography(True),
+                'emptyMap': '<clear/>',
+                'badRing': geography(True).replace('pcaRings="', 'pcaRings="!', 1),
+                'noMap': '',
+            }[chart]
+            if cache:
+                cache = f'<geoCache>{cache}</geoCache>'
             parts['xl/charts/c.xml'] = parts['xl/charts/c.xml'].replace('waterfall', 'regionMap').replace(
                 'type="val"', 'type="colorVal"').replace('</series>',
-                f'<layoutPr><geography attribution="Fixture"><geoCache><binary>{encoded}</binary>'
-                '</geoCache></geography></layoutPr></series>')
+                f'<layoutPr><geography attribution="Fixture">{cache}'
+                '</geography></layoutPr></series>')
         if chart in ('histogram', 'aggregate', 'invalid-bins'):
             layout = ('<aggregation/>' if chart == 'aggregate' else
                       '<binning intervalClosed="r" underflow="0" overflow="5"><binSize val="2"/></binning>')
@@ -158,11 +169,18 @@ if __name__ == '__main__':
                                ('boxWhisker', '16 0 7 -3 2'), ('treemap', '17 0 7 -3 2'),
                                ('sunburst', '18 0 7 -3 2'), ('histogram', '14 0 7 -3 2'),
                                ('aggregate', '14 0 7 -3 2'), ('invalid-bins', ''),
-                               ('regionMap', '19 0 7 -3 2'), ('brokenMap', '')]:
+                               ('regionMap', '19 0 7 -3 2'), ('clearMap', '19 0 7 -3 2'),
+                               ('brokenMap', ''), ('emptyMap', ''), ('badRing', ''), ('noMap', '')]:
             fixture(path, '<drawing r:id="r1"/>', kind)
             check(['chart'])
             actual = subprocess.check_output([reader, path, '--plot-values'], text=True).strip()
             assert actual == expected, (kind, actual)
+            if kind in ('regionMap', 'clearMap'):
+                geometry = subprocess.check_output([reader, path, '--geography'], text=True)
+                if kind == 'regionMap':
+                    binary_geometry = geometry
+                else:
+                    assert geometry == binary_geometry and geometry.count('p\t') == 3, geometry
         for kind in ('cachedTree', 'liveTree', 'unevenTree'):
             fixture(path, '<drawing r:id="r1"/>', kind)
             check(['chart'])

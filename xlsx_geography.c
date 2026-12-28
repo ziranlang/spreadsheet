@@ -102,11 +102,14 @@ static bool geo_name(const char *name) {
  * country aliases and paths separate from the live category/value ranges. */
 static bool geo_read(XmlReader *xml, MapData *map) {
   char country[257] = "", region[257] = "";
-  int depth = 0;
+  int depth = 0, root = xml->depth;
+  size_t start = xml->at;
   for (;;) {
     XmlEvent event = xml_next(xml);
-    if (event == XML_FAILED) return false;
-    if (event == XML_END) return map->points && map->west < map->east && map->south < map->north;
+    if (event == XML_FAILED || xml->at - start > GEO_LIMIT) return false;
+    /* Inline clear data shares the chart reader. Leave siblings to the caller. */
+    if (event == XML_END || (event == XML_CLOSE && xml->depth < root))
+      return map->points && map->west < map->east && map->south < map->north;
     if (event == XML_CLOSE && xml->depth < depth) region[0] = 0;
     if (event != XML_OPEN || xml->space != CHART_EX) continue;
     if (xml_is(xml, CHART_EX, "geoLocationQuery")) {
@@ -153,26 +156,32 @@ const char *xlsx_geography(Workbook *book, XmlReader *source) {
   int depth = source->depth;
   while (xml_child(source, depth)) {
     if (!xml_is(source, CHART_EX, "geoCache")) continue;
-    if (!xml_child(source, depth + 1) || !xml_is(source, CHART_EX, "binary")) break;
-    size_t length = 0;
-    const char *data = xml_content(source, &length);
-    XmlText clear = {0};
-    if (geo_expand(data, length, &clear)) {
-      XmlReader *xml = calloc(1, sizeof *xml);
-      if (xml) {
-        xml_start(xml, clear.text, clear.length, xlsx_spaces);
-        if (geo_read(xml, &map)) {
-          char bounds[96];
-          snprintf(bounds, sizeof bounds, "b\t%d\t%d\t%d\t%d", map.west, -map.north,
-                   map.east - map.west, map.north - map.south);
-          xml_put(&map.rows, bounds);
-          if (!map.rows.failed) result = workbook_text(book, map.rows.text, map.rows.length);
+    if (!xml_child(source, depth + 1)) break;
+    bool valid = false;
+    if (xml_is(source, CHART_EX, "clear")) {
+      valid = geo_read(source, &map);
+    } else if (xml_is(source, CHART_EX, "binary")) {
+      size_t length = 0;
+      const char *data = xml_content(source, &length);
+      XmlText clear = {0};
+      if (geo_expand(data, length, &clear)) {
+        XmlReader *xml = calloc(1, sizeof *xml);
+        if (xml) {
+          xml_start(xml, clear.text, clear.length, xlsx_spaces);
+          valid = geo_read(xml, &map);
+          xml_finish(xml);
+          free(xml);
         }
-        xml_finish(xml);
-        free(xml);
       }
+      xml_free(&clear);
     }
-    xml_free(&clear);
+    if (valid) {
+      char bounds[96];
+      snprintf(bounds, sizeof bounds, "b\t%d\t%d\t%d\t%d", map.west, -map.north,
+               map.east - map.west, map.north - map.south);
+      xml_put(&map.rows, bounds);
+      if (!map.rows.failed) result = workbook_text(book, map.rows.text, map.rows.length);
+    }
     break;
   }
   xml_free(&map.rows);
