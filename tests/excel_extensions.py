@@ -101,6 +101,15 @@ def fixture(path, content, chart=False):
                 layout = layout.replace('overflow="5"', 'overflow="-1"')
             parts['xl/charts/c.xml'] = parts['xl/charts/c.xml'].replace('waterfall', 'clusteredColumn').replace(
                 '</series>', f'<layoutPr>{layout}</layoutPr></series>')
+        if chart in ('cachedTree', 'liveTree', 'unevenTree'):
+            levels = ('<lvl ptCount="3"><pt idx="0">East</pt><pt idx="2">West</pt></lvl>'
+                      '<lvl ptCount="3"><pt idx="0">001</pt><pt idx="1">A,B</pt><pt idx="2">C</pt></lvl>')
+            if chart == 'unevenTree':
+                levels = levels.replace('ptCount="3"', 'ptCount="4"', 1)
+            source = 'Sheet' if chart == 'liveTree' else 'Missing'
+            parts['xl/charts/c.xml'] = parts['xl/charts/c.xml'].replace(
+                '<f>Sheet!$B$1:$B$3</f>', f'<f>{source}!$B$1:$C$3</f>' + levels)
+            chart = 'sunburst'
         if chart in ('treemap', 'sunburst'):
             parts['xl/charts/c.xml'] = parts['xl/charts/c.xml'].replace('type="val"', 'type="size"').replace(
                 '$B$1:$B$3', '$B$1:$C$3')
@@ -154,6 +163,16 @@ if __name__ == '__main__':
             check(['chart'])
             actual = subprocess.check_output([reader, path, '--plot-values'], text=True).strip()
             assert actual == expected, (kind, actual)
+        for kind in ('cachedTree', 'liveTree', 'unevenTree'):
+            fixture(path, '<drawing r:id="r1"/>', kind)
+            check(['chart'])
+            labels = subprocess.check_output([reader, path, '--plot-labels'], text=True).splitlines()
+            if kind == 'liveTree':
+                assert labels[::2] == ['old', 'loss', 'gain'], labels
+            elif kind == 'cachedTree':
+                assert labels == ['East', '001', '', 'A,B', 'West', 'C'], labels
+            else:
+                assert not labels, labels
         scale = ('<x14:cfRule type="colorScale" priority="2"><x14:colorScale>'
                  '<x14:cfvo type="min"/><x14:cfvo type="max"/>'
                  '<x14:color rgb="FFFF0000"/><x14:color rgb="FF0000FF"/>'

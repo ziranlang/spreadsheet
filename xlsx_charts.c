@@ -3,6 +3,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 /* Charts of .xlsx files, ECMA-376 part 1, 21.2. Stock series use HLC or OHLC order.
  * Surface plots retain the series grid and wireframe flag. */
@@ -533,43 +534,66 @@ static const char *chart_range(Input *in, const char *text, size_t length) {
 
 /* Keep sparse indexes, text (including numeric-looking labels), and trailing
  * gaps. Only numeric literals and escaped strings enter the array formula. */
-static const char *chart_level(Input *in, bool numeric) {
+typedef struct {
+  XmlText literals;
+  size_t *ends;
+  int rows, levels;
+} Dimension;
+
+static bool chart_level(Input *in, Dimension *dim, bool numeric) {
   XmlReader *xml = in->xml;
   int depth = xml->depth;
   int64_t count = xml_integer(xml_get(xml, XML_NONE, "ptCount"), -1), next = 0;
-  if (count <= 0 || count > CHART_VALUES) return NULL;
-  XmlText cache = {0};
-  xml_put(&cache, "={");
+  if (count <= 0 || count > CHART_VALUES / (dim->levels + 1) ||
+      dim->levels >= 64 || (dim->levels && (numeric || count != dim->rows))) return false;
+  size_t *ends = realloc(dim->ends, sizeof(*ends) * count * (dim->levels + 1));
+  if (!ends) return false;
+  dim->ends = ends;
+  dim->rows = (int)count;
+  ends += count * dim->levels++;
+  XmlText *cache = &dim->literals;
   while (xml_child(xml, depth)) {
     int64_t index = xml_integer(xml_get(xml, XML_NONE, "idx"), -1);
-    if (!xml_is(xml, CHART_EX, "pt") || index < next || index >= count) goto invalid;
-    while (next < index) xml_put(&cache, next++ ? ",#N/A" : "#N/A");
-    if (next++) xml_put(&cache, ",");
+    if (!xml_is(xml, CHART_EX, "pt") || index < next || index >= count) return false;
+    while (next < index) ends[next++] = cache->length;
     size_t length;
     const char *value = xml_content(xml, &length);
-    if (!value || length >= FORMULA_TEXT_LIMIT) goto invalid;
+    if (!value || length >= FORMULA_TEXT_LIMIT) return false;
     if (numeric) {
       double number = xml_number(value, NAN);
-      if (!isfinite(number)) goto invalid;
+      if (!isfinite(number)) return false;
       char literal[FORMULA_NUMBER_TEXT];
       formula_number_text(number, literal);
-      xml_put(&cache, literal);
+      xml_put(cache, literal);
     } else {
-      put_quoted(&cache, value, length);
+      put_quoted(cache, value, length);
     }
-    if (cache.failed || cache.length >= FORMULA_TEXT_LIMIT) goto invalid;
+    if (cache->failed || cache->length >= FORMULA_TEXT_LIMIT) return false;
+    ends[next++] = cache->length;
   }
-  if (!next) goto invalid;
-  while (next++ < count) xml_put(&cache, ",#N/A");
-  xml_put(&cache, "}");
-  if (!cache.failed && cache.length <= FORMULA_TEXT_LIMIT) {
-    const char *result = workbook_text(in->book, cache.text, cache.length);
-    xml_free(&cache);
-    return result;
+  if (!next) return false;
+  while (next < count) ends[next++] = cache->length;
+  return true;
+}
+
+/* Interleave the levels in document order to match a worksheet range. */
+static const char *dimension_cache(Workbook *book, const Dimension *dim) {
+  XmlText formula = {0};
+  xml_put(&formula, "={");
+  for (int row = 0; row < dim->rows; row++) {
+    for (int level = 0; level < dim->levels; level++) {
+      int i = level * dim->rows + row;
+      size_t start = i ? dim->ends[i - 1] : 0;
+      if (i) xml_put(&formula, ",");
+      if (start == dim->ends[i]) xml_put(&formula, dim->levels > 1 ? "\"\"" : "#N/A");
+      else xml_put_bytes(&formula, dim->literals.text + start, dim->ends[i] - start);
+    }
   }
-invalid:
-  xml_free(&cache);
-  return NULL;
+  xml_put(&formula, "}");
+  const char *result = !formula.failed && formula.length <= FORMULA_TEXT_LIMIT
+      ? workbook_text(book, formula.text, formula.length) : NULL;
+  xml_free(&formula);
+  return result;
 }
 
 static const char *dimension_formula(Input *in) {
@@ -577,17 +601,20 @@ static const char *dimension_formula(Input *in) {
   int depth = xml->depth;
   bool numeric = xml_is(xml, CHART_EX, "numDim");
   const char *result = NULL;
-  int levels = 0;
+  Dimension dim = {0};
   while (xml_child(xml, depth)) {
     if (xml_is(xml, CHART_EX, "f")) {
       size_t length;
       const char *text = xml_content(xml, &length);
       if (text) result = chart_range(in, text, length);
-    } else if (xml_is(xml, CHART_EX, "lvl")) {
-      if (++levels > 1) return NULL;
-      if (!result) result = chart_level(in, numeric);
+    } else if (!result && xml_is(xml, CHART_EX, "lvl")) {
+      if (!chart_level(in, &dim, numeric)) goto done;
     }
   }
+  if (!result && dim.levels) result = dimension_cache(in->book, &dim);
+done:
+  free(dim.ends);
+  xml_free(&dim.literals);
   return result;
 }
 
