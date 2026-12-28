@@ -169,6 +169,8 @@ export interface CellStyle {
   borderBottomWidth: number;
   borderLeftWidth: number;
   borderRightWidth: number;
+  /** Double-line edges, with top, bottom, left and right in bits 0 through 3. */
+  doubleBorders: number;
 }
 
 export interface SheetObject {

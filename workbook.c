@@ -573,15 +573,16 @@ static zx_value cell_merge(zx_value self, zx_value arguments) {
 }
 
 static bool is_wide(int style) {
-  return style == 2 || style == 5 || style == 6 || style == 8 || style == 10 ||
-         style == 12;
+  return style == 2 || style == 8 || style == 10 || style == 12;
 }
 
 static void set_border(zx_value record, const char *ink, const char *width,
                        const WorkbookBorder *border) {
   zxv_set(record, zxv_string(ink), zxv_number(border->style ? border->color : 0));
-  zxv_set(record, zxv_string(width),
-          zxv_number(border->style ? 1 + is_wide(border->style) : 0));
+  int pixels = border->style == 5 || border->style == 6 ? 3
+               : border->style                          ? 1 + is_wide(border->style)
+                                                        : 0;
+  zxv_set(record, zxv_string(width), zxv_number(pixels));
 }
 
 static zx_value cell_style(zx_value self, zx_value arguments) {
@@ -621,6 +622,13 @@ static zx_value cell_style(zx_value self, zx_value arguments) {
   zxv_set(style, zxv_string("fontSize"), zxv_number(look->size));
   zxv_set(style, zxv_string("fontName"), zxv_string(look->font));
   zxv_set(style, zxv_string("format"), zxv_string(look->format));
+  unsigned double_borders = 0;
+  for (int side = WORKBOOK_TOP; side <= WORKBOOK_RIGHT; side++) {
+    if (look->borders[side].style == 6) {
+      double_borders |= 1u << side;
+    }
+  }
+  zxv_set(style, zxv_string("doubleBorders"), zxv_number(double_borders));
   set_border(style, "borderTopRgba", "borderTopWidth", &look->borders[WORKBOOK_TOP]);
   set_border(style, "borderBottomRgba", "borderBottomWidth",
              &look->borders[WORKBOOK_BOTTOM]);
@@ -1332,7 +1340,7 @@ static void zx_module_init(void) {
       "boolean; fontSize: number; fontName: string; format: string; borderTopRgba: "
       "number; borderBottomRgba: number; borderLeftRgba: number; borderRightRgba: "
       "number; borderTopWidth: number; borderBottomWidth: number; borderLeftWidth: "
-      "number; borderRightWidth: number; }\n"
+      "number; borderRightWidth: number; doubleBorders: number; }\n"
       "export interface TabColor { bgRgba: number; fgRgba: number; hasBg: boolean; "
       "hasFg: boolean; }\n"
       "export interface SheetObject { kind: number; row: number; column: number; "

@@ -11,8 +11,9 @@ struct XlsxTable {
   int headers, totals;
   const char **columns;
   const char *style;
-  const struct TableStyle *custom;
-  uint32_t accent;
+  const struct TableStyle *resolved;
+  uint32_t accent, dark, light, paired;
+  bool builtin;
   bool first, last, rows, cols;
 };
 
@@ -38,7 +39,7 @@ static int style_index(const char *name) {
     }
     int64_t id = xml_integer(digits, 0);
     if (id > 0 && id <= limits[i]) {
-      return (id - 1) % 7;
+      return (i == 0 ? 0 : i == 1 ? 21 : 49) + id - 1;
     }
   }
   return -1;
@@ -91,6 +92,191 @@ static void *table_data(Loader *loader, size_t bytes) {
     loader->book->failed = true;
   }
   return data;
+}
+
+/* Excel's gallery groups styles by layout, then by theme accent. Dark 9-11
+ * instead pair consecutive accents for the body and header. Keep the resolved
+ * theme colors with the table so private ODS round trips need no XLSX theme. */
+enum {
+  LIGHT_BANDS,
+  LIGHT_RULES,
+  LIGHT_GRID,
+  MEDIUM_ROWS,
+  MEDIUM_WHITE,
+  MEDIUM_FRAME,
+  MEDIUM_GRID,
+  DARK_SOLID,
+  DARK_PAIR
+};
+
+static uint32_t tint_rgb(uint32_t color, int percent) {
+  /* Excel's quantized Office theme swatches differ from floating-point HSL
+   * by up to two levels. See tests/table_gallery.py for the reference. */
+  static const uint32_t swatches[][5] = {
+      /* accent, lighter 80%, 60%, 40%, darker 25% */
+      {0x5b9bd5, 0xddebf7, 0xbdd7ee, 0x9bc2e6, 0x2f75b5},
+      {0xed7d31, 0xfce4d6, 0xf8cbad, 0xf4b084, 0xc65911},
+      {0xa5a5a5, 0xededed, 0xdbdbdb, 0xc9c9c9, 0x7b7b7b},
+      {0xffc000, 0xfff2cc, 0xffe699, 0xffd966, 0xbf8f00},
+      {0x4472c4, 0xd9e1f2, 0xb4c6e7, 0x8ea9db, 0x305496},
+      {0x70ad47, 0xe2efda, 0xc6e0b4, 0xa9d08e, 0x548235},
+      {0x4f81bd, 0xdce6f1, 0xb8cce4, 0x95b3d7, 0x366092},
+  };
+  int column = percent == 80    ? 1
+               : percent == 60  ? 2
+               : percent == 40  ? 3
+               : percent == -25 ? 4
+                                : 0;
+  if (column) {
+    for (size_t i = 0; i < sizeof swatches / sizeof *swatches; i++) {
+      if (color == swatches[i][0]) {
+        return swatches[i][column];
+      }
+    }
+  }
+  return xlsx_tinted(color, percent / 100.0);
+}
+
+static void preset_fill(TableFormat *f, uint32_t rgb) {
+  f->changes |= CHANGE_FILL;
+  f->look.has_fill = true;
+  f->look.fill = (rgb << 8) | 255;
+  f->look.pattern = 1;
+}
+
+static void preset_font(TableFormat *f, uint32_t rgb, bool bold) {
+  f->changes |= CHANGE_INK | (bold ? CHANGE_BOLD : 0);
+  f->look.has_ink = true;
+  f->look.ink = (rgb << 8) | 255;
+  f->look.bold = bold;
+}
+
+static void preset_border(TableFormat *f, int side, int style, uint32_t rgb) {
+  f->changes |= CHANGE_BORDERS;
+  f->look.borders[side] = (WorkbookBorder){style, (rgb << 8) | 255};
+}
+
+/* Build differential formats once on import. Built-ins and user-defined styles
+ * then share the same region precedence, edge clipping and direct overrides. */
+static TableStyle *preset_style(Loader *loader, XlsxTable *t, int index) {
+  TableStyle *style = table_data(loader, sizeof *style);
+  TableFormat *formats = table_data(loader, (TOTAL_ROW + 1) * sizeof *formats);
+  if (!style || !formats) {
+    return NULL;
+  }
+  for (int i = WHOLE; i <= TOTAL_ROW; ++i) {
+    style->regions[i] = (Region){1, &formats[i]};
+  }
+  TableFormat *all = &formats[WHOLE], *head = &formats[HEADER_ROW],
+              *total = &formats[TOTAL_ROW];
+  TableFormat *first = &formats[FIRST], *last = &formats[LAST];
+  int layout = index / 7;
+  bool neutral = index % 7 == 0;
+  uint32_t dark = t->dark, light = t->light, accent = t->accent;
+  uint32_t pale = neutral ? tint_rgb(light, -15) : tint_rgb(accent, 80);
+  uint32_t band = neutral ? tint_rgb(light, -35) : tint_rgb(accent, 60);
+  uint32_t line = neutral ? dark : tint_rgb(accent, 40);
+  uint32_t ink = layout == LIGHT_BANDS && !neutral ? tint_rgb(accent, -25) : dark;
+  if (layout != DARK_PAIR) {
+    preset_font(all, ink, false);
+  }
+  preset_font(first, ink, true);
+  if (layout != DARK_PAIR) {
+    preset_font(head, ink, true);
+  }
+  if (layout != MEDIUM_FRAME) {
+    preset_font(total, ink, true);
+  }
+  if (layout == MEDIUM_WHITE || layout == MEDIUM_GRID || layout == DARK_PAIR) {
+    preset_fill(all, pale);
+    preset_fill(&formats[ROW1], band);
+  } else if (layout != LIGHT_RULES && layout != DARK_SOLID) {
+    preset_fill(&formats[ROW1], layout == MEDIUM_FRAME ? tint_rgb(light, -15) : pale);
+  }
+  formats[COL1] = formats[ROW1];
+  if (layout == LIGHT_RULES || layout == MEDIUM_ROWS || layout == MEDIUM_WHITE ||
+      layout == MEDIUM_FRAME) {
+    preset_fill(head, accent);
+    preset_font(head, light, true);
+    if (layout == MEDIUM_WHITE || layout == MEDIUM_FRAME) {
+      *first = *head;
+    }
+  }
+  *last = *first;
+  if (layout == LIGHT_RULES || layout == LIGHT_GRID || layout == MEDIUM_ROWS ||
+      layout == MEDIUM_GRID || (layout == MEDIUM_FRAME && neutral)) {
+    uint32_t frame = layout == MEDIUM_ROWS || layout == MEDIUM_GRID ? line : accent;
+    for (int side = WORKBOOK_TOP; side <= WORKBOOK_RIGHT; ++side) {
+      preset_border(all, side, 1, frame);
+    }
+    if (layout != LIGHT_RULES) {
+      all->horizontal = all->look.borders[WORKBOOK_TOP];
+    }
+    if (layout != LIGHT_RULES && layout != MEDIUM_ROWS) {
+      all->vertical = all->horizontal;
+    }
+  }
+  switch (layout) {
+  case LIGHT_BANDS:
+    preset_border(all, WORKBOOK_TOP, 1, accent);
+    preset_border(all, WORKBOOK_BOTTOM, 1, accent);
+    preset_border(head, WORKBOOK_BOTTOM, 1, accent);
+    preset_border(total, WORKBOOK_TOP, 1, accent);
+    break;
+  case LIGHT_RULES:
+    preset_border(&formats[ROW1], WORKBOOK_TOP, 1, accent);
+    formats[ROW2] = formats[ROW1];
+    preset_border(&formats[COL1], WORKBOOK_LEFT, 1, accent);
+    formats[COL2] = formats[COL1];
+    preset_border(total, WORKBOOK_TOP, 6, accent);
+    break;
+  case LIGHT_GRID:
+    preset_border(head, WORKBOOK_BOTTOM, 2, accent);
+    preset_border(total, WORKBOOK_TOP, 6, accent);
+    break;
+  case MEDIUM_ROWS:
+    preset_border(total, WORKBOOK_TOP, 6, accent);
+    break;
+  case MEDIUM_WHITE:
+    all->changes |= CHANGE_BORDERS;
+    all->horizontal = all->vertical = (WorkbookBorder){1, (light << 8) | 255};
+    *total = *head;
+    preset_border(head, WORKBOOK_BOTTOM, 5, light);
+    preset_border(total, WORKBOOK_TOP, 5, light);
+    break;
+  case MEDIUM_FRAME:
+    preset_border(all, WORKBOOK_TOP, 2, dark);
+    preset_border(all, WORKBOOK_BOTTOM, 2, dark);
+    preset_border(head, WORKBOOK_BOTTOM, 2, dark);
+    preset_border(total, WORKBOOK_TOP, 6, dark);
+    break;
+  case MEDIUM_GRID:
+    preset_border(total, WORKBOOK_TOP, 2, accent);
+    break;
+  case DARK_SOLID:
+    preset_font(all, light, false);
+    preset_fill(all, neutral ? tint_rgb(dark, 45) : accent);
+    preset_fill(&formats[ROW1], tint_rgb(accent, neutral ? 25 : -25));
+    formats[COL1] = formats[ROW1];
+    *first = formats[ROW1];
+    preset_font(first, light, true);
+    *last = *first;
+    preset_border(first, WORKBOOK_RIGHT, 2, light);
+    preset_border(last, WORKBOOK_LEFT, 2, light);
+    preset_font(head, light, true);
+    preset_fill(head, dark);
+    preset_border(head, WORKBOOK_BOTTOM, 2, light);
+    preset_font(total, light, true);
+    preset_fill(total, tint_rgb(accent, neutral ? 15 : -50));
+    preset_border(total, WORKBOOK_TOP, 2, light);
+    break;
+  case DARK_PAIR:
+    preset_font(head, light, false);
+    preset_fill(head, t->paired);
+    preset_border(total, WORKBOOK_TOP, 6, dark);
+    break;
+  }
+  return style;
 }
 
 static WorkbookBorder inside_border(XmlReader *xml, const char *key,
@@ -272,7 +458,7 @@ static void read_table(Loader *loader, Sheet *sheet, XmlReader *xml,
   }
   while (!book->failed && xml_child(xml, depth)) {
     if (!looks && xml_is(xml, TABLE_XML, "tableStyle")) {
-      table->custom = read_style(loader, xml, NULL);
+      table->resolved = read_style(loader, xml, NULL);
       continue;
     }
     if (xml_is(xml, space, "tableStyleInfo")) {
@@ -288,6 +474,9 @@ static void read_table(Loader *loader, Sheet *sheet, XmlReader *xml,
       int64_t color = xml_integer(table_attr(xml, "accent"), 0);
       if (!looks && color >= 0 && color <= 0xffffff) {
         table->accent = color;
+        table->dark = xml_integer(table_attr(xml, "dark"), 0) & 0xffffff;
+        table->light = xml_integer(table_attr(xml, "light"), 0xffffff) & 0xffffff;
+        table->paired = xml_integer(table_attr(xml, "paired"), color) & 0xffffff;
       }
       continue;
     }
@@ -308,13 +497,23 @@ static void read_table(Loader *loader, Sheet *sheet, XmlReader *xml,
       for (TableStyle *s = looks->table_styles; s; s = s->next) {
         if (!formula_compare_text(s->name, strlen(s->name), table->style,
                                   strlen(table->style))) {
-          table->custom = s;
+          table->resolved = s;
           break;
         }
       }
     }
-    if (looks && index >= 0) {
-      table->accent = looks->theme[index ? index + 3 : 0];
+    if (index >= 0 && !table->resolved) {
+      if (looks) {
+        int slot = index % 7;
+        bool pair = index / 7 == DARK_PAIR && slot;
+        int theme = pair ? 2 * slot + 2 : slot ? slot + 3 : 0;
+        table->accent = looks->theme[theme];
+        table->paired = looks->theme[theme + pair];
+        table->dark = looks->theme[0];
+        table->light = looks->theme[1];
+      }
+      table->builtin = true;
+      table->resolved = preset_style(loader, table, index);
     }
     table->next = sheet->tables;
     sheet->tables = table;
@@ -786,9 +985,9 @@ static int stripe_region(const Region *regions, int first, int at, int32_t *star
   return first + (offset >= a);
 }
 
-static void custom_look(Workbook *book, const XlsxTable *t, int row, int col,
+static void table_look_regions(Workbook *book, const XlsxTable *t, int row, int col,
                         const WorkbookLook *base, WorkbookLook *look) {
-  const Region *regions = t->custom->regions;
+  const Region *regions = t->resolved->regions;
   WorkbookArea a = t->area, data = a;
   data.top += t->headers;
   data.bottom -= t->totals;
@@ -833,86 +1032,11 @@ const WorkbookLook *workbook_table_look(Workbook *book, const Sheet *sheet, int 
   for (const XlsxTable *t = sheet->tables; t; t = t->next) {
     WorkbookArea a = t->area;
     if (row < a.top || row > a.bottom || col < a.left || col > a.right ||
-        (!t->custom && style_index(t->style) < 0)) {
+        !t->resolved) {
       continue;
     }
-    if (t->custom) {
-      WorkbookLook look = *base;
-      custom_look(book, t, row, col, base, &look);
-      const WorkbookLook *kept = workbook_keep_look(book, &look);
-      return kept ? kept : base;
-    }
-    bool header = t->headers && row == a.top, total = t->totals && row == a.bottom;
-    bool light = strstr(t->style, "Light") != NULL,
-         dark = strstr(t->style, "Dark") != NULL;
-    bool stripe = (t->rows && (row - a.top - t->headers) % 2 == 0) ||
-                  (t->cols && (col - a.left) % 2 == 0);
     WorkbookLook look = *base;
-    bool medium9 = !strcmp(t->style, "TableStyleMedium9");
-    bool emphasis = (t->first && col == a.left) || (t->last && col == a.right);
-    look.bold |= header || total || emphasis;
-    if (!strcmp(t->style, "TableStyleLight11")) {
-      uint32_t accent = (t->accent << 8) | 255;
-      if (header && !base->has_fill) {
-        look.has_fill = true;
-        look.pattern = 1;
-        look.fill = accent;
-      }
-      if (header && !base->has_ink) {
-        look.has_ink = true;
-        look.ink = 0xffffffff;
-      }
-      bool edges[] = {row == a.top || t->rows || total, row == a.bottom,
-                      col == a.left || t->cols, col == a.right};
-      for (int side = WORKBOOK_TOP; side <= WORKBOOK_RIGHT; side++) {
-        if (edges[side] && !base->borders[side].style) {
-          int width = total && side == WORKBOOK_TOP ? 6 : 1;
-          look.borders[side] = (WorkbookBorder){width, accent};
-        }
-      }
-      const WorkbookLook *kept = workbook_keep_look(book, &look);
-      return kept ? kept : base;
-    }
-    bool solid = medium9 ? header || total || emphasis : (header && !light) || dark;
-    if (!base->has_fill && (medium9 || solid || (!header && !total && stripe))) {
-      double tint = solid && medium9  ? 0
-                    : medium9         ? (stripe ? 0.6 : 0.8)
-                    : header || total ? 0
-                    : dark            ? (stripe ? -0.25 : -0.5)
-                    : light           ? 0.9
-                                      : 0.8;
-      look.has_fill = true;
-      look.pattern = 1;
-      look.fill = (xlsx_tinted(t->accent, tint) << 8) | 255;
-      /* Office 2007 uses quantized theme tints for the two body fills. */
-      if (medium9 && !solid && t->accent == 0x4f81bd) {
-        look.fill = stripe ? 0xb8cce4ff : 0xdce6f1ff;
-      }
-    }
-    if (medium9) {
-      bool inside[] = {row > a.top, row < a.bottom, col > a.left, col < a.right};
-      for (int side = WORKBOOK_TOP; side <= WORKBOOK_RIGHT; side++) {
-        if (inside[side] && !base->borders[side].style) {
-          look.borders[side] = (WorkbookBorder){1, 0xffffffff};
-        }
-      }
-    }
-    if (solid && !base->has_ink && (medium9 || !base->has_fill)) {
-      look.has_ink = true;
-      look.ink = 0xffffffff;
-    }
-    WorkbookBorder rule = medium9 ? (WorkbookBorder){5, 0xffffffff}
-                                  : (WorkbookBorder){2, (t->accent << 8) | 255};
-    if (header && !base->borders[WORKBOOK_BOTTOM].style) {
-      look.borders[WORKBOOK_BOTTOM] = rule;
-    }
-    if (total && !base->borders[WORKBOOK_TOP].style) {
-      look.borders[WORKBOOK_TOP] = rule;
-    }
-    if (header && light && !base->has_ink) {
-      look.has_ink = true;
-      look.ink = (t->accent << 8) | 255;
-    }
+    table_look_regions(book, t, row, col, base, &look);
     const WorkbookLook *kept = workbook_keep_look(book, &look);
     return kept ? kept : base;
   }
@@ -961,14 +1085,19 @@ void put_tables(XmlText *out, const Workbook *book, const Sheet *sheet) {
       xml_put(out, "<zt:tableStyleInfo");
       xml_put_attribute(out, "name", t->style);
       xml_put_integer(out, "accent", t->accent);
+      if (t->builtin) {
+        xml_put_integer(out, "dark", t->dark);
+        xml_put_integer(out, "light", t->light);
+        xml_put_integer(out, "paired", t->paired);
+      }
       xml_put_integer(out, "showFirstColumn", t->first);
       xml_put_integer(out, "showLastColumn", t->last);
       xml_put_integer(out, "showRowStripes", t->rows);
       xml_put_integer(out, "showColumnStripes", t->cols);
       xml_put(out, "/>");
     }
-    if (t->custom) {
-      put_style(out, t->custom);
+    if (t->resolved && !t->builtin) {
+      put_style(out, t->resolved);
     }
     xml_put(out, "</zt:table>");
   }
