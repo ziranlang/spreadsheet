@@ -20,7 +20,7 @@ def worksheet(rows):
     return text + '</sheetData></worksheet>'
 
 
-def write(path, grow=False):
+def write(path, grow=False, style="TableStyleMedium2"):
     with zipfile.ZipFile(path, 'w') as out:
         out.writestr('_rels/.rels', relations(('officeDocument', 'xl/workbook.xml')))
         out.writestr('xl/workbook.xml', f'<workbook xmlns="{SHEET}" xmlns:r="{OFFICE}"><sheets>'
@@ -54,7 +54,7 @@ def write(path, grow=False):
                      '</filters></filterColumn></autoFilter><tableColumns count="4">'
                      '<tableColumn name="Units"/><tableColumn name="Price"/>'
                      '<tableColumn name="Gross amount"/><tableColumn name="Tax #"/>'
-                     '</tableColumns><tableStyleInfo name="TableStyleMedium2" showFirstColumn="1" '
+                     f'</tableColumns><tableStyleInfo name="{style}" showFirstColumn="1" '
                      'showRowStripes="1"/></table>')
 
 
@@ -62,6 +62,8 @@ if __name__ == '__main__':
     tool, = run.build([run.HERE / 'tables.c'])
     with tempfile.TemporaryDirectory() as folder:
         path = pathlib.Path(folder) / 'structured.xlsx'
+        write(path, style="TableStyleMedium9")
+        subprocess.run([tool, path, "medium9"], check=True)
         write(path)
         subprocess.run([tool, path], check=True)
         write(path, True)

@@ -52,6 +52,24 @@ int main(int argc, char **argv) {
   fclose(f);
   const char *problem = NULL;
   Workbook *book = workbook_open(NULL, bytes, n, &problem);
+  if (argc == 3 && !strcmp(argv[2], "medium9")) {
+    /* Excel reference: https://xlsxwriter.readthedocs.io/_images/tables12.png */
+    assert(book);
+    const WorkbookLook *head = workbook_look(book, 1, 0, 1);
+    const WorkbookLook *band = workbook_look(book, 1, 1, 1);
+    const WorkbookLook *total = workbook_look(book, 1, 3, 1);
+    assert(head->fill == 0x4f81bdff && head->ink == 0xffffffff);
+    assert(head->borders[WORKBOOK_BOTTOM].style == 5);
+    assert(head->borders[WORKBOOK_BOTTOM].color == 0xffffffff);
+    assert(band->fill == 0xb8cce4ff && band->borders[WORKBOOK_RIGHT].style == 1);
+    assert(band->borders[WORKBOOK_RIGHT].color == 0xffffffff);
+    assert(workbook_look(book, 1, 2, 1)->fill == 0xdce6f1ff);
+    assert(workbook_look(book, 1, 1, 0)->fill == head->fill);
+    assert(!workbook_look(book, 1, 1, 0)->borders[WORKBOOK_LEFT].style);
+    assert(total->fill == head->fill && total->borders[WORKBOOK_TOP].style == 5);
+    workbook_free(book);
+    return 0;
+  }
   if (argc == 3 && !strcmp(argv[2], "metadata")) {
     /* The edited ODS has a stale selector beside the native formula. */
     assert(book && !workbook_look(book, 1, 0, 0)->has_fill);

@@ -848,23 +848,39 @@ const WorkbookLook *workbook_table_look(Workbook *book, const Sheet *sheet, int 
     bool stripe = (t->rows && (row - a.top - t->headers) % 2 == 0) ||
                   (t->cols && (col - a.left) % 2 == 0);
     WorkbookLook look = *base;
-    look.bold |=
-        header || total || (t->first && col == a.left) || (t->last && col == a.right);
-    bool solid = (header && !light) || dark;
-    if (!base->has_fill && (solid || (!header && !total && stripe))) {
-      double tint = header || total ? 0
-                    : dark          ? (stripe ? -0.25 : -0.5)
-                    : light         ? 0.9
-                                    : 0.8;
+    bool medium9 = !strcmp(t->style, "TableStyleMedium9");
+    bool emphasis = (t->first && col == a.left) || (t->last && col == a.right);
+    look.bold |= header || total || emphasis;
+    bool solid = medium9 ? header || total || emphasis : (header && !light) || dark;
+    if (!base->has_fill && (medium9 || solid || (!header && !total && stripe))) {
+      double tint = solid && medium9  ? 0
+                    : medium9         ? (stripe ? 0.6 : 0.8)
+                    : header || total ? 0
+                    : dark            ? (stripe ? -0.25 : -0.5)
+                    : light           ? 0.9
+                                      : 0.8;
       look.has_fill = true;
       look.pattern = 1;
       look.fill = (xlsx_tinted(t->accent, tint) << 8) | 255;
-      if (solid && !base->has_ink) {
-        look.has_ink = true;
-        look.ink = 0xffffffff;
+      /* Office 2007 uses quantized theme tints for the two body fills. */
+      if (medium9 && !solid && t->accent == 0x4f81bd) {
+        look.fill = stripe ? 0xb8cce4ff : 0xdce6f1ff;
       }
     }
-    WorkbookBorder rule = {2, (t->accent << 8) | 255};
+    if (medium9) {
+      bool inside[] = {row > a.top, row < a.bottom, col > a.left, col < a.right};
+      for (int side = WORKBOOK_TOP; side <= WORKBOOK_RIGHT; side++) {
+        if (inside[side] && !base->borders[side].style) {
+          look.borders[side] = (WorkbookBorder){1, 0xffffffff};
+        }
+      }
+    }
+    if (solid && !base->has_ink && (medium9 || !base->has_fill)) {
+      look.has_ink = true;
+      look.ink = 0xffffffff;
+    }
+    WorkbookBorder rule = medium9 ? (WorkbookBorder){5, 0xffffffff}
+                                  : (WorkbookBorder){2, (t->accent << 8) | 255};
     if (header && !base->borders[WORKBOOK_BOTTOM].style) {
       look.borders[WORKBOOK_BOTTOM] = rule;
     }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Show Excel Medium 9 table bands, emphasized columns and white dividers.
 - Read compressed and plain XML Excel region maps, chart data, waterfall totals, worksheet and cached hierarchies, histogram limits, custom ratings, color scales and data bars. Block lossy workbook saves even when chart data is missing.
 - Keep closed workbooks, discarded undo steps and old copies from changing their replacements.
 
