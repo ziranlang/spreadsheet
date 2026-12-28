@@ -5,9 +5,9 @@
   "license": "BSD-3-Clause",
   "description": "Spreadsheet documents with calculation, looks, undo and files.",
   "dependencies": {
-    "ziran/csv": "d468e97dd4dd114bd2b724aff3046fe2ab21bc41",
-    "ziran/formula": "3fef3a2bdca8df7c56b0bc891e53ac99446cae5f",
-    "ziran/zip": "87cdccd23bc558495bc1d123e451c16cd503f888"
+    "ziran/csv": "b1783063bba82d3b225c2a8a209f233d11e9c9de",
+    "ziran/formula": "6b25779a1a2e1d94f6110144198d94a1a2e4ceee",
+    "ziran/zip": "6982bd7f0c446ba6985cdabf08a0744e38939d19"
   },
   "entries": {
     "workbook": {
