@@ -851,6 +851,28 @@ const WorkbookLook *workbook_table_look(Workbook *book, const Sheet *sheet, int 
     bool medium9 = !strcmp(t->style, "TableStyleMedium9");
     bool emphasis = (t->first && col == a.left) || (t->last && col == a.right);
     look.bold |= header || total || emphasis;
+    if (!strcmp(t->style, "TableStyleLight11")) {
+      uint32_t accent = (t->accent << 8) | 255;
+      if (header && !base->has_fill) {
+        look.has_fill = true;
+        look.pattern = 1;
+        look.fill = accent;
+      }
+      if (header && !base->has_ink) {
+        look.has_ink = true;
+        look.ink = 0xffffffff;
+      }
+      bool edges[] = {row == a.top || t->rows || total, row == a.bottom,
+                      col == a.left || t->cols, col == a.right};
+      for (int side = WORKBOOK_TOP; side <= WORKBOOK_RIGHT; side++) {
+        if (edges[side] && !base->borders[side].style) {
+          int width = total && side == WORKBOOK_TOP ? 6 : 1;
+          look.borders[side] = (WorkbookBorder){width, accent};
+        }
+      }
+      const WorkbookLook *kept = workbook_keep_look(book, &look);
+      return kept ? kept : base;
+    }
     bool solid = medium9 ? header || total || emphasis : (header && !light) || dark;
     if (!base->has_fill && (medium9 || solid || (!header && !total && stripe))) {
       double tint = solid && medium9  ? 0

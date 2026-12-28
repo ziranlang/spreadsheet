@@ -62,6 +62,8 @@ if __name__ == '__main__':
     tool, = run.build([run.HERE / 'tables.c'])
     with tempfile.TemporaryDirectory() as folder:
         path = pathlib.Path(folder) / 'structured.xlsx'
+        write(path, style="TableStyleLight11")
+        subprocess.run([tool, path, "light11"], check=True)
         write(path, style="TableStyleMedium9")
         subprocess.run([tool, path, "medium9"], check=True)
         write(path)
