@@ -468,6 +468,7 @@ static XmlEvent open_element(XmlReader *reader) {
   }
   reader->store.length = 0;
   reader->attribute_count = 0;
+  reader->space_start = reader->space_end = 0;
   if (!read_name(reader, &reader->store, &prefix, &name)) {
     return fail(reader, "An element has no valid name");
   }
@@ -503,6 +504,7 @@ static XmlEvent open_element(XmlReader *reader) {
       return fail(reader, "An attribute value has no quotes");
     }
     unsigned char quote = reader->bytes[reader->at++];
+    size_t raw = reader->at;
     attribute->value = reader->store.length;
     if (!read_characters(reader, &reader->store, quote)) {
       return fail(reader, "Out of memory");
@@ -517,6 +519,15 @@ static XmlEvent open_element(XmlReader *reader) {
       return fail(reader, "Out of memory");
     }
     const char *text = reader->store.text;
+    if (text[*own] && !strcmp(text + *own, "xml") &&
+        !strcmp(text + attribute->name, "space")) {
+      if (reader->space_start) {
+        return fail(reader, "An attribute stands twice");
+      }
+      reader->space_value = attribute->value;
+      reader->space_start = raw;
+      reader->space_end = reader->at - 1;
+    }
     bool plain = !text[*own] && !strcmp(text + attribute->name, "xmlns");
     if (plain || !strcmp(text + *own, "xmlns")) {
       if (!declare(reader, plain ? "" : text + attribute->name,

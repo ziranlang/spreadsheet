@@ -342,16 +342,19 @@ static bool replace_value(XmlReader *xml, XmlText *out, size_t *copied, const Ce
   bool preserve = text && v->length &&
                   (strchr(" \t\r\n", v->as.text[0]) ||
                    strchr(" \t\r\n", v->as.text[v->length - 1]));
-  for (int i = 0; preserve && i < xml->attribute_count; i++) {
-    const XmlAttribute *a = &xml->attributes[i];
-    /* The implicit xml prefix has no entry in the namespace address store. */
-    if (a->space == XML_UNKNOWN && a->address == SIZE_MAX &&
-        !strcmp(xml->store.text + a->name, "space")) {
-      if (strcmp(xml->store.text + a->value, "preserve")) {
-        return false;
-      }
-      preserve = false;
+  /* Only replace the quoted value. Namespace declarations, other attributes
+   * and even the original quote style stay intact. */
+  if (preserve && xml->space_start) {
+    const char *space = xml->store.text + xml->space_value;
+    if (!strcmp(space, "default")) {
+      xml_put_bytes(out, (const char *)xml->bytes + *copied,
+                    xml->space_start - *copied);
+      xml_put(out, "preserve");
+      *copied = xml->space_end;
+    } else if (strcmp(space, "preserve")) {
+      return false;
     }
+    preserve = false;
   }
   size_t start = xml->at;
   if (xml_next(xml) != XML_TEXT || xml->bytes[start] == '<') {

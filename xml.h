@@ -43,6 +43,8 @@ typedef struct {
   /* The element of XML_OPEN and XML_CLOSE. */
   int space;
   const char *name;
+  /* Raw xml:space value in bytes, excluding quotes, or zero when absent. */
+  size_t space_start, space_end, space_value;
   /* How many elements are open, without the one of XML_CLOSE. */
   int depth;
   /* The characters of XML_TEXT, which may come in several pieces. */
