@@ -387,9 +387,9 @@ static void read_columns(SheetInput *of) {
 }
 
 /* 18.18.11 */
-static Value cell_value(Input *in, const char *type, const char *text, size_t length) {
+static Value cell_value(Input *in, char type, const char *text, size_t length) {
   Value value = empty_value();
-  switch (type ? type[0] : 'n') {
+  switch (type) {
   case 'b':
     value.kind = FORMULA_LOGICAL;
     value.as.logical = xml_true(text, false);
@@ -424,12 +424,16 @@ static Value cell_value(Input *in, const char *type, const char *text, size_t le
 }
 
 /* 18.3.1.4 and 18.3.1.40 */
-static bool read_cell(SheetInput *of, int32_t row, int32_t column) {
+static bool read_cell(SheetInput *of, int32_t row, int32_t column, const char *text,
+                      int64_t style) {
   Input *in = of->in;
-  char type[16] = "n", kind[16] = "";
-  const char *text = attribute(in, "t"), *marks = NULL;
-  snprintf(type, sizeof type, "%s", text ? text : "n");
-  int64_t style = number_of(in, "s", 0);
+  char kind[16] = "";
+  const char *marks = NULL;
+  /* Attribute storage expires on the next XML event. Classify it once. */
+  char type = text ? text[0] : 'n';
+  bool shared = type == 's' && !text[1];
+  bool literal = (type == 's' && !strcmp(text, "str")) ||
+                 (type == 'i' && !strcmp(text, "inlineStr"));
   if (style > 0 || of->sheet->columns || of->paints.count) {
     loader_paint_cell(in->loader, &of->paints, row, column, look_at(in, style));
   }
@@ -478,7 +482,7 @@ static bool read_cell(SheetInput *of, int32_t row, int32_t column) {
         workbook_drop_formula(formula);
         return false;
       }
-      if (!strcmp(type, "s")) {
+      if (shared) {
         int64_t at = xml_integer(text, -1);
         if (at >= 0 && at < in->text_count) {
           value.kind = FORMULA_TEXT;
@@ -486,7 +490,7 @@ static bool read_cell(SheetInput *of, int32_t row, int32_t column) {
           value.length = (uint32_t)in->texts[at].length;
           marks = in->texts[at].marks;
         }
-      } else if (!strcmp(type, "str") || !strcmp(type, "inlineStr")) {
+      } else if (literal) {
         in->scratch.length = 0;
         xml_put_bytes(&in->scratch, text, length);
         value.kind = FORMULA_TEXT;
@@ -581,11 +585,30 @@ static bool read_rows(SheetInput *of) {
       if (!named(in, "c")) {
         continue;
       }
+      /* Pick up the reference, type and style in one pass over the cell. */
+      const char *ref = NULL, *type = NULL, *style = NULL;
+      const XmlReader *xml = in->xml;
+      for (int i = 0; i < xml->attribute_count; i++) {
+        const XmlAttribute *attr = &xml->attributes[i];
+        const char *name = xml->store.text + attr->name;
+        if (attr->space != XML_NONE || name[1]) {
+          continue;
+        }
+        const char *value = xml->store.text + attr->value;
+        if (*name == 'r' && !ref) {
+          ref = value;
+        } else if (*name == 't' && !type) {
+          type = value;
+        } else if (*name == 's' && !style) {
+          style = value;
+        }
+      }
       column++;
-      if (read_area(attribute(in, "r"), &place) && place.top == row) {
+      if (read_area(ref, &place) && place.top == row) {
         column = place.left;
       }
-      good = column >= WORKBOOK_COLUMNS || read_cell(of, row, column);
+      good = column >= WORKBOOK_COLUMNS ||
+             read_cell(of, row, column, type, xml_integer(style, 0));
     }
   }
   return good;

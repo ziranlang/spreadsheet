@@ -78,6 +78,11 @@ int main(int argc, char **argv) {
   set(book, 0, 0, 3, "TRUE");
   set(book, 0, 0, 4, "  <Ü> & 🍎\n ");
   set(book, 0, 0, 5, "_x0041_");
+  set(book, 0, 9, 25, "Z");
+  set(book, 0, 9, 26, "AA");
+  set(book, 0, 99, 701, "ZZ");
+  set(book, 0, 99, 702, "AAA");
+  set(book, 0, 1048575, 16383, "XFD");
   set(book, 1, 1, 1, "='A & B'!B1*2");
   WorkbookArea merge = {3, 0, 3, 2};
   assert(workbook_merge(book, 0, &merge));

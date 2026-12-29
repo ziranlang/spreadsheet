@@ -25,6 +25,10 @@ def check(exe, folder, original):
         for name in src.namelist():
             data = src.read(name)
             if name == SHEET:
+                # Extension attributes must not override the cell address, type or style.
+                assert b'<c r="A1"' in data
+                data = data.replace(b'<c r="A1"',
+                                    b'<c xmlns:e="urn:extra" e:r="Z1" e:t="s" e:s="7" r="A1"')
                 assert b'<t>placeholder</t>' in data
                 data = data.replace(b'<t>placeholder</t>', rich)
                 if original == 'default':

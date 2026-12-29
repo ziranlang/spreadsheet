@@ -103,3 +103,43 @@ Besides comparing every part, openpyxl reopens each distinct output and checks
 all data rows, formula text, boolean types, price formats and the Notes sheet.
 The C engine checks the computed totals. `ZIRAN_BUILD_JOBS=1 python3 tests/run.py xml`
 adds ten strict Expat comparisons for names, whitespace and invalid input.
+
+### Shared strings and fresh XLSX export
+
+Run `python3 tests/benchmarks/strings.py` with Git history, GNU ld and openpyxl.
+An independently assembled shared-string table contains 478 or 4,078 distinct
+strings across 2,000 or 20,000 cells. Orders combine unique IDs, repeated
+products, accents, XML markup, line breaks and padded text. Both engines read
+the same package and separately save newly populated Orders sheets as inline
+strings. Setup, checks, disk I/O and workbook destruction are outside the timers.
+
+Median process CPU microseconds on Linux x86-64, `cc -std=c99 -O2`, Formula
+`42299ab`, ZIP `af784f6`. Both native builds share objects except `xlsx.c` and
+`xlsx_write.c` from `0401a3e` versus current. Three baseline/current/current/baseline
+cycles give 42 samples per build per size after one warm-up per process. Normal
+openpyxl 3.1.5 runs follow with seven samples after one warm-up. Its workbook
+model and package metadata differ, so compare equivalent cell values and sheets,
+not byte sizes or per-phase costs across engines. Host load varied between runs.
+
+| Operation | 400 before | 400 after | 400 openpyxl | 4,000 before | 4,000 after | 4,000 openpyxl |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shared open | 911.5 | 867 | 11835 | 13099.5 | 12907 | 105376 |
+| ZIP read | 303.5 | 305.5 | — | 2608 | 2657.5 | — |
+| XLSX parse excluding ZIP reads | 588 | 544 | — | 7701.5 | 7378 | — |
+| Fresh save | 1308 | 1154.5 | 8694 | 17180 | 14984 | 82316 |
+| ZIP additions | 980.5 | 994.5 | — | 10814.5 | 10786.5 | — |
+| Remaining serialization | 319 | 158.5 | — | 6301 | 4689.5 | — |
+
+The reader collects reference, type and style together. Parsing improved 1.08×
+and 1.04×. Reusing row digits and scanning plain ASCII once improved non-ZIP
+serialization 2.01× and 1.34×. Fresh save improved 1.13× and 1.15×. ZIP additions
+remain the largest export cost. Compression and wire format are unchanged.
+Opening includes setup outside the reader. Phase medians are independent.
+
+All 96 native saves per size matched byte for byte. Both readers checked every
+cell of the shared input and fresh native output. The benchmark also checks ZIP
+integrity and inline cell counts. Output SHA-256 values were
+`192d2ca9e39c1ff01633b300123bf4dcdd29d670ca386dc81f231d4a76ef3c44`
+(11,836 bytes) and `91729eeec7ae929a8f6d335ac4e9308c7f77fd9737cd1f12de158ac3701f90cf`
+(101,852 bytes). These are text-only sheets. The measurements exclude editing
+shared strings in foreign packages, rich formatting and formula evaluation.

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Open and save mixed spreadsheets faster by reducing XML copying and repeated name scans.
+- Read shared strings and export new XLSX workbooks faster by reducing repeated XML scans and formatting.
 
 - Keep Excel text escapes within rich-text runs and preserve outer whitespace when editing inline strings, including explicit default spacing.
 - Preserve spaces after tabs in ODS cells and open long runs of spaces faster.

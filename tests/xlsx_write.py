@@ -19,6 +19,8 @@ with tempfile.TemporaryDirectory() as folder:
     assert sheet['B1'].value == '=SUM(A1:A2)'
     assert sheet['C1'].data_type == 's' and sheet['C1'].value == '=1+2'
     assert sheet['D1'].value is True and sheet['E1'].value == '  <Ü> & 🍎\n '
+    for address in ('Z10', 'AA10', 'ZZ100', 'AAA100', 'XFD1048576'):
+        assert sheet[address].value == address.rstrip('0123456789')
     assert 'A4:C4' in sheet.merged_cells
     assert book.worksheets[1].sheet_state == 'hidden'
     assert book.worksheets[1]['B2'].value == "='A & B'!B1*2"

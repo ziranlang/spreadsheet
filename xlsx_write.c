@@ -25,6 +25,22 @@ static bool fits(int row, int col) {
 /* 22.9.2.19 ST_Xstring. Escape a literal escape prefix before the reader
  * interprets it. Reject characters XML would discard. */
 static void inline_text(XmlText *out, const char *text, size_t length) {
+  /* A plain ASCII field needs one scan for the character limit, XML markup
+   * and literal ST_Xstring escapes. Keep the full Unicode checks below. */
+  if (length <= 32767) {
+    size_t at = 0;
+    while (at < length) {
+      unsigned char c = (unsigned char)text[at];
+      if (c < 32 || c >= 128 || c == '&' || c == '<' || c == '>' || c == '_') {
+        break;
+      }
+      at++;
+    }
+    if (at == length) {
+      xml_put_bytes(out, text, length);
+      return;
+    }
+  }
   if (!xml_fits(text, length, 32767)) {
     out->failed = true;
     return;
@@ -41,17 +57,22 @@ static void inline_text(XmlText *out, const char *text, size_t length) {
   xml_put_text(out, text + start, length - start);
 }
 
-static void write_cell(Workbook *book, XmlText *out, const Cursor *at,
-                       const Cell *cell) {
+static void write_cell(Workbook *book, XmlText *out, const Cursor *at, const Cell *cell,
+                       const char *row) {
   const Value *v = &cell->value;
   if (cell->part || cell->marks || cell->saved || !fits(at->row, at->column)) {
     out->failed = true;
     return;
   }
-  WorkbookArea here = {at->row, at->column, at->row, at->column};
+  /* A through XFD fit in three letters. Reuse the row digits for every cell. */
+  char letters[3];
+  size_t start = sizeof letters;
+  for (int col = at->column + 1; col; col = (col - 1) / 26) {
+    letters[--start] = (char)('A' + (col - 1) % 26);
+  }
   xml_put(out, "<c r=\"");
-  put_area(out, &here);
-  xml_put(out, "\"");
+  xml_put_bytes(out, letters + start, sizeof letters - start);
+  xml_put(out, row);
   if (cell->formula) {
     FormulaMark mark = formula_mark(&book->arena);
     FormulaText f = {0};
@@ -148,18 +169,20 @@ static bool worksheet(Workbook *book, Sheet *sheet, XmlText *out, bool convertin
   }
   xml_put(out, "<worksheet xmlns=\"" MAIN_NS "\"><sheetData>");
   Cursor at = workbook_cursor(&sheet->cells, NULL);
+  char row[16];
   int previous = -1;
   for (const Cell *cell; !out->failed && (cell = workbook_next(&at));) {
     if (previous != at.row) {
       if (previous >= 0) {
         xml_put(out, "</row>");
       }
-      xml_put(out, "<row");
-      xml_put_integer(out, "r", at.row + 1);
+      snprintf(row, sizeof row, "%d\"", (int)at.row + 1);
+      xml_put(out, "<row r=\"");
+      xml_put(out, row);
       xml_put(out, ">");
       previous = at.row;
     }
-    write_cell(book, out, &at, cell);
+    write_cell(book, out, &at, cell, row);
   }
   if (previous >= 0) {
     xml_put(out, "</row>");
