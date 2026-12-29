@@ -53,7 +53,7 @@ changes A201, checks 400 names, totals and flags before editing and after reopen
 and compares every uncompressed part against the input with only the expected
 text and whitespace attribute changed. All 96 saves must match byte for byte.
 
-GCC 14.2 `-O2`, Linux x86-64, Formula `6b25779`, ZIP `4ff3bbd`. Both executables
+GCC 14.2 `-O2`, Linux x86-64, Formula `42299ab`, ZIP `0c1487a`. Both executables
 link identical engine objects except for `xml.c`. Two baseline/current/current/baseline
 cycles give 44 measured samples per version after one warm-up per process. Median
 CPU time excludes checks, editing, file I/O and reopening. Timing separate runs was
