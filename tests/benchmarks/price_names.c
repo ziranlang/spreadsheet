@@ -30,6 +30,22 @@ static void duplicates(void) {
   workbook_free(book);
 }
 
+static void retarget(void) {
+  Workbook *book = workbook_create(NULL);
+  assert(book && workbook_set_cell(book, 0, 0, 1, "2", 1));
+  assert(workbook_set_cell(book, 0, 0, 2, "4", 1));
+  assert(workbook_set_cell(book, 0, 0, 0, "=Rate+Fee", 9));
+  assert(workbook_set_name(book, "Rate", -1, "=$B$1", 5));
+  assert(workbook_set_name(book, "Fee", -1, "=1", 2));
+  expect(book, 0, 0, 3);
+  assert(workbook_set_name(book, "Fee", -1, "=3", 2));
+  assert(workbook_set_name(book, "Rate", -1, "=$C$1", 5));
+  expect(book, 0, 0, 7);
+  assert(workbook_set_cell(book, 0, 0, 2, "8", 1));
+  expect(book, 0, 0, 11);
+  workbook_free(book);
+}
+
 static void edits(void) {
   Workbook *book = workbook_create(NULL);
   assert(book && workbook_add_sheet(book, "Other"));
@@ -63,11 +79,13 @@ static void edits(void) {
 
 int main(int argc, char **argv) {
   if (argc == 1) {
+    retarget();
     duplicates();
     edits();
     return 0;
   }
-  assert(argc == 3);
+  bool update = argc == 4 && !strcmp(argv[3], "update");
+  assert(argc == 3 || update);
   int count = atoi(argv[1]);
   for (int trial = 0; trial < 5; trial++) {
     Workbook *book = workbook_create(NULL);
@@ -85,9 +103,22 @@ int main(int argc, char **argv) {
       int n = snprintf(formula, sizeof formula, "=price_%05d*2", i);
       assert(workbook_set_cell(book, 0, i, 0, formula, n));
     }
-    clock_t ready = clock();
+    if (update) {
+      for (int i = 0; i < count; i++) {
+        expect(book, 0, i, (i + 1) * 2);
+      }
+      start = clock();
+      for (int i = 0; i < count; i++) {
+        char name[40], value[40];
+        snprintf(name, sizeof name, "Price_%05d", i);
+        int n = snprintf(value, sizeof value, "=%d", i + 2);
+        assert(workbook_set_name(book, name, -1, value, n));
+      }
+      defined = clock();
+    }
+    clock_t ready = update ? defined : clock();
     for (int i = 0; i < count; i++) {
-      expect(book, 0, i, (i + 1) * 2);
+      expect(book, 0, i, (i + 1 + update) * 2);
     }
     clock_t end = clock();
     if (!trial) {
@@ -99,7 +130,7 @@ int main(int argc, char **argv) {
       assert(again);
       workbook_calculate(again);
       for (int i = 0; i < count; i++) {
-        expect(again, 0, i, (i + 1) * 2);
+        expect(again, 0, i, (i + 1 + update) * 2);
       }
       workbook_free(again);
       free(data);

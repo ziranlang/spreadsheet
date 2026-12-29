@@ -1219,7 +1219,13 @@ bool workbook_set_name(Workbook *book, const char *name, int32_t sheet,
     names->items[at].sheet = home;
     names->items[at].formula = formula;
   }
-  workbook_unlink(book);
+  /* Only evaluation builds links and leaves clean formulas. After the first
+   * name edit all formulas are dirty until the next evaluation. */
+  if (book->links.ready) {
+    workbook_unlink(book);
+  } else {
+    book->edits++;
+  }
   return workbook_changed(book);
 }
 

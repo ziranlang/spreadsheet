@@ -42,11 +42,11 @@ def check_merges(path, count):
         assert list(rows[2*i+1].itertext()) == ['Amount', '42']
 
 
-def compare(tools, count, path, verify):
+def compare(tools, count, path, verify, *args):
     times = {tool: [] for tool in tools}
     reference = None
     for tool in (*tools, *reversed(tools)):
-        lines = subprocess.check_output([tool, str(count), path], text=True).splitlines()
+        lines = subprocess.check_output([tool, str(count), path, *args], text=True).splitlines()
         assert len(lines) == 4
         times[tool].extend(tuple(map(float, line.split())) for line in lines)
         if reference is None:

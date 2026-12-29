@@ -186,3 +186,20 @@ local and global precedence, signed input, case and accent handling, deletion,
 sheet copying and undo. The sorted index costs one key per name plus spare
 capacity. Out-of-order inserts can still shift a long suffix, and deletion
 requires rebuilding the index on the next lookup.
+
+`python3 tests/benchmarks/names.py update` starts timing after reading the
+initial values. It increments each price once, then checks all results again.
+The baseline `2013527` already has indexed lookup. The first update invalidates
+links and marks formulas dirty. Further name edits can skip scanning cells until
+evaluation builds links again. The same ODS checks use the updated prices.
+
+| Names | Update µs before → after | Recalculate µs | Total µs | Total speedup |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 194 → 109.5 | 88 → 83 | 285 → 195.5 | 1.46× |
+| 500 | 1437.5 → 582 | 534 → 528.5 | 1981 → 1108 | 1.79× |
+| 2,000 | 15297.5 → 2550.5 | 2821 → 2496 | 18096.5 → 4999 | 3.62× |
+| 5,000 | 97842.5 → 6993 | 9422 → 7688.5 | 107618.5 → 15049 | 7.15× |
+
+Reading a formula after every price change still requires rebuilding links.
+A separate regression redirects a name between cells, then edits the new source
+and verifies the dependent formula changes again.
