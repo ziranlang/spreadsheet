@@ -410,3 +410,28 @@ payload, first-match behavior for case aliases, one optional leading slash,
 missing parts and non-ASCII distinctions. The large lookup speedup applies to
 the package phase. XML parsing, decompression and workbook construction remain
 part of whole open.
+
+## Saving imported XLSX files with many parts
+
+Run `python3 -B tests/benchmarks/parts.py --save` with openpyxl. The two
+executables share all objects except `xlsx_write.c` (baseline `c251753`).
+Each workbook has one numeric cell per sheet and enough small media files to
+reach the stated part count. The test changes A1 on the last sheet and times
+`workbook_save` including decompression, CRC checks and compression. It compares
+the saved archives byte for byte across processes, checks every uncompressed
+part against the expected edit and reads every cell back with openpyxl.
+
+Median CPU microseconds across 18 measured saves per version, excluding one
+warm-up per process, in baseline/current/current/baseline order. Linux x86-64,
+GCC 14.2 `-O2`, ZIP `827f470`, Formula `8b45675`.
+
+| Sheets | Parts | Before | After | Speedup |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 10 | 238 | 223.5 | 1.06× |
+| 2 | 1,024 | 19,087 | 2,536.5 | 7.53× |
+| 256 | 1,024 | 18,646.5 | 5,113.5 | 3.65× |
+
+The writer uses the ZIP reader's exact-name index once per sheet and pivot
+target. Sorting part names with the existing formula comparator preserves the
+writer's Unicode alias checks. The reader's ASCII-only lookup would miss those
+aliases. The archive stays in its original order.

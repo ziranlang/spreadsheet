@@ -748,6 +748,66 @@ static bool edit_records(Workbook *book, const Pivot *p, XmlReader *xml, XmlText
   return row == p->source.bottom && !xml->problem && !out->failed;
 }
 
+/* The writer also rejects Unicode case aliases. Keep the ZIP reader's
+ * exact-name index intact for resolving the imported relationships. */
+static int compare_parts(const void *left, const void *right) {
+  const char *const *a = left, *const *b = right;
+  return formula_compare_text(*a, strlen(*a), *b, strlen(*b));
+}
+
+static bool unique_parts(const ZiranZipArchive *src) {
+  const char *names[ZIRAN_ZIP_ENTRY_LIMIT];
+  for (size_t i = 0; i < src->count; i++) {
+    names[i] = src->entries[i].name;
+  }
+  qsort(names, src->count, sizeof *names, compare_parts);
+  for (size_t i = 1; i < src->count; i++) {
+    if (!compare_parts(&names[i - 1], &names[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+typedef struct {
+  int sheet; /* One-based. Zero means this part is not a worksheet. */
+  const Pivot *cache, *records;
+} EditPart;
+
+static bool map_edits(Workbook *book, const ZiranZipArchive *src, EditPart *parts) {
+  for (int i = 0; i < book->sheet_count; i++) {
+    const Sheet *sheet = book->sheets[i];
+    const char *path = sheet->xlsx_part;
+    size_t index = ziran_zip_find(src, path + (*path == '/'));
+    if (index == src->count || parts[index].sheet) {
+      return false;
+    }
+    parts[index].sheet = i + 1;
+    for (const Pivot *p = sheet->pivots; p; p = p->next) {
+      if (!pivot_safe(book, p, i)) {
+        return false;
+      }
+      path = p->cache_path;
+      index = ziran_zip_find(src, path + (*path == '/'));
+      if (index == src->count) {
+        return false;
+      }
+      parts[index].cache = p;
+      if (p->records_path) {
+        path = p->records_path;
+        index = ziran_zip_find(src, path + (*path == '/'));
+        if (index == src->count ||
+            (parts[index].records &&
+             strcmp(parts[index].records->cache_path, p->cache_path))) {
+          return false;
+        }
+        parts[index].records = p;
+      }
+    }
+  }
+  return true;
+}
+
 /* OPC part 2. Follow the importer's actual relationship targets, never
  * guessed sheet numbers. Verify every payload's CRC before repackaging. */
 static unsigned char *edit_package(Workbook *book, size_t *length) {
@@ -772,26 +832,21 @@ static unsigned char *edit_package(Workbook *book, size_t *length) {
     }
     return bytes;
   }
-  int pending = 0;
-  for (int i = 0; i < base->count; i++) {
-    for (const Pivot *p = book->sheets[i]->pivots; p; p = p->next) {
-      if (!pivot_safe(book, p, i)) {
-        return NULL;
-      }
-      pending += 1 + (p->records_path != NULL);
-    }
-  }
   ZiranZipArchive src = {0};
   ZiranZipBuild dst = {0};
   XmlReader *xml = malloc(sizeof *xml);
-  if (!xml || !ziran_zip_parse(&src, book->xlsx_bytes, book->xlsx_length)) {
+  EditPart *parts = NULL;
+  if (!xml || !ziran_zip_parse(&src, book->xlsx_bytes, book->xlsx_length) ||
+      !unique_parts(&src)) {
     dst.failed = 1;
+  } else {
+    parts = calloc(src.count, sizeof *parts);
+    dst.failed = !parts || !map_edits(book, &src, parts);
   }
   /* ZIP APPNOTE 4.3.7, 4.3.12 and 4.3.16. The parser already checked
    * offsets, descriptors and non-overlap. Refuse extra fields, comments
    * and unaccounted bytes that the ZIP builder would discard. */
   size_t accounted = 22;
-  int sheets = 0;
   for (size_t j = 0; !dst.failed && j < src.count; j++) {
     const ZiranZipEntry *entry = &src.entries[j];
     const char *name = entry->name;
@@ -802,45 +857,13 @@ static unsigned char *edit_package(Workbook *book, size_t *length) {
       dst.failed = 1;
       break;
     }
-    for (size_t k = 0; k < j; k++) {
-      const char *other = src.entries[k].name;
-      if (!formula_compare_text(name, n, other, strlen(other))) {
-        dst.failed = 1;
-      }
-    }
-    if (dst.failed) {
-      break;
-    }
     unsigned char *bytes = ziran_zip_read(&src, j);
     if (!bytes) {
       dst.failed = 1;
       break;
     }
-    int index = -1;
-    const Pivot *records = NULL, *cache = NULL;
-    for (int i = 0; i < base->count; i++) {
-      for (const Pivot *p = book->sheets[i]->pivots; p; p = p->next) {
-        if (!strcmp(name, p->cache_path + (*p->cache_path == '/'))) {
-          cache = p;
-          pending--;
-        }
-        const char *target = p->records_path;
-        if (target && !strcmp(name, target + (*target == '/'))) {
-          if (records && strcmp(records->cache_path, p->cache_path)) {
-            dst.failed = 1;
-          }
-          records = p;
-          pending--;
-        }
-      }
-      const char *path = book->sheets[i]->xlsx_part;
-      if (!strcmp(name, path + (*path == '/'))) {
-        if (index >= 0) {
-          dst.failed = 1;
-        }
-        index = i;
-      }
-    }
+    int index = parts[j].sheet - 1;
+    const Pivot *records = parts[j].records, *cache = parts[j].cache;
     if (records || cache) {
       XmlText body = {0};
       xml_start(xml, bytes, entry->size, xlsx_spaces);
@@ -852,7 +875,6 @@ static unsigned char *edit_package(Workbook *book, size_t *length) {
       xml_finish(xml);
       part(&dst, name, &body);
     } else if (index >= 0) {
-      sheets++;
       XmlText body = {0};
       xml_start(xml, bytes, entry->size, xlsx_spaces);
       if (xml->bytes != bytes ||
@@ -884,7 +906,8 @@ static unsigned char *edit_package(Workbook *book, size_t *length) {
     }
     free(bytes);
   }
-  if (pending || sheets != base->count || accounted != book->xlsx_length) {
+  free(parts);
+  if (accounted != book->xlsx_length) {
     dst.failed = 1;
   }
   free(xml);

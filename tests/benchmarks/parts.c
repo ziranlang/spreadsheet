@@ -32,7 +32,7 @@ static void check_aliases(const unsigned char *bytes, size_t length) {
 }
 
 int main(int argc, char **argv) {
-  assert(argc == 3);
+  assert(argc == 3 || argc == 4);
   int count = atoi(argv[2]);
   FILE *file = fopen(argv[1], "rb");
   unsigned char *bytes = malloc(1 << 20);
@@ -66,11 +66,25 @@ int main(int argc, char **argv) {
       FormulaValue cell = workbook_value(book, i, 0, 0);
       assert(cell.kind == FORMULA_NUMBER && cell.as.number == i + 1);
     }
-    workbook_free(book);
-    if (run) {
+    if (argc == 4) {
+      assert(workbook_set_cell(book, count - 1, 0, 0, "1234", 4));
+      size_t size;
+      clock_t start_save = clock();
+      unsigned char *saved = workbook_save(book, WORKBOOK_XLSX, &size);
+      clock_t end_save = clock();
+      assert(saved && size);
+      if (!run) {
+        FILE *output = fopen(argv[3], "wb");
+        assert(output && fwrite(saved, 1, size, output) == size && !fclose(output));
+      } else {
+        printf("%.2f\n", (end_save - start_save) * 1e6 / CLOCKS_PER_SEC);
+      }
+      free(saved);
+    } else if (run) {
       printf("%.2f %.2f\n", (end - start) * 1e6 / CLOCKS_PER_SEC,
              (opened - end) * 1e6 / CLOCKS_PER_SEC);
     }
+    workbook_free(book);
   }
   free(bytes);
   return 0;

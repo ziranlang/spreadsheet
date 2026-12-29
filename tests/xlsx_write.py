@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert check.active['B1'].comment.text == 'keep me'
     assert check.active['B1'].value == 'new & <text>'
     assert check['Other']['A1'].value is False
-    for case in ('signed', 'cache', 'comment', 'ambiguous'):
+    for case in ('signed', 'cache', 'comment', 'ambiguous', 'unicode'):
         unsafe = pathlib.Path(folder) / (case + '.xlsx')
         with zipfile.ZipFile(source) as src, zipfile.ZipFile(unsafe, 'w') as dst:
             for name in src.namelist():
@@ -69,5 +69,8 @@ with tempfile.TemporaryDirectory() as folder:
                 dst.writestr('_xmlsignatures/sig1.xml', '<Signature/>')
             if case == 'ambiguous':
                 dst.writestr('xl/media/BLOB.bin', b'other')
+            if case == 'unicode':
+                dst.writestr('xl/media/Épreuve.png', b'first')
+                dst.writestr('XL/MEDIA/épreuve.PNG', b'other')
         subprocess.run([exe, unsafe, path, 'refuse'], check=True)
     print('External XLSX scalar edits, byte-preserved parts and refusals passed')
