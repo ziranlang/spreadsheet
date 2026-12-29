@@ -383,3 +383,30 @@ Small differences varied between runs. Reuse applies to copies down or across
 when the origin and all reference endpoints move together. The benchmark
 uses one filled column. Interleaved fills may displace each other from the
 single saved entry. Edits that clip ranges still rewrite them individually.
+
+## Workbook package lookup
+
+Run `python3 -B tests/benchmarks/parts.py` with openpyxl. The Linux C99
+benchmark compares `1204766:files.c` and the working reader against the same
+ZIP and workbook objects. The part lookup column includes parsing the directory,
+index construction, one mixed-case hit and one missing relationship per sheet,
+and package cleanup. Whole open separately times `workbook_open` for an openpyxl
+workbook with one number per sheet. Every value is checked after timing.
+The table shows median CPU microseconds across 36 observations per reader and
+size, alternating process order and dropping one warm-up per process.
+
+| Sheets | Package before | Package after | Whole open before | Whole open after |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 2 | 2 | 102 | 101 |
+| 64 | 76 | 18.5 | 1,290.5 | 1,257.5 |
+| 256 | 920.5 | 55.5 | 5,576 | 4,857 |
+
+The SDK ZIP reader supplies validated entries in archive order. Its exact-name
+index cannot apply workbook ASCII folding. [libzip 1.11.4](https://github.com/nih-at/libzip/blob/v1.11.4/lib/zip_name_locate.c)
+(BSD-3-Clause) scans entries in case-insensitive mode. We reused the workbook's
+existing probing approach from `ods_looks.c` with a 4 KiB table per open package.
+No additional library is needed. The 1,024-entry fixture checks every media
+payload, first-match behavior for case aliases, one optional leading slash,
+missing parts and non-ASCII distinctions. The large lookup speedup applies to
+the package phase. XML parsing, decompression and workbook construction remain
+part of whole open.

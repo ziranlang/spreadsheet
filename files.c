@@ -236,9 +236,26 @@ void put_area(XmlText *out, const WorkbookArea *area) {
 /* What a file may grow to when it is unpacked. */
 enum { FILE_LIMIT = 512 * 1024 * 1024 };
 
+/* The ZIP directory is case sensitive. Workbook part names fold ASCII letters
+ * (ECMA-376 part 2, 6.2.2.3). Keep the original entries and their order. */
+enum { PART_SLOTS = 2 * ZIRAN_ZIP_ENTRY_LIMIT };
+
 struct ZiranZip {
   ZiranZipArchive archive;
+  uint16_t parts[PART_SLOTS]; /* Entry index plus one, zero for a free slot. */
 };
+
+static unsigned char lower(unsigned char letter) {
+  return letter >= 'A' && letter <= 'Z' ? letter + 32 : letter;
+}
+
+static size_t part_slot(const char *name) {
+  uint32_t hash = 2166136261u;
+  while (*name) {
+    hash = (hash ^ lower(*name++)) * 16777619u;
+  }
+  return hash % PART_SLOTS;
+}
 
 bool package_start(Package *package, Loader *loader, const unsigned char *bytes,
                    size_t length) {
@@ -253,6 +270,14 @@ bool package_start(Package *package, Loader *loader, const unsigned char *bytes,
   if (!ziran_zip_parse_limited(&package->zip->archive, bytes, length, FILE_LIMIT)) {
     loader->problem = "The file is damaged or too large";
     return false;
+  }
+  struct ZiranZip *zip = package->zip;
+  for (size_t i = 0; i < zip->archive.count; i++) {
+    size_t slot = part_slot(zip->archive.entries[i].name);
+    while (zip->parts[slot]) {
+      slot = (slot + 1) % PART_SLOTS;
+    }
+    zip->parts[slot] = (uint16_t)(i + 1);
   }
   return true;
 }
@@ -285,23 +310,21 @@ void put_quoted(XmlText *out, const char *text, size_t length) {
   xml_put(out, "\"");
 }
 
-static char lower(char letter) {
-  return letter >= 'A' && letter <= 'Z' ? (char)(letter + 32) : letter;
-}
-
-/* Names in these packages do not depend on case, ECMA-376 part 2, 6.2.2.3. */
 static int32_t package_find(const Package *package, const char *name) {
-  const ZiranZipArchive *zip = &package->zip->archive;
+  const struct ZiranZip *zip = package->zip;
   name += *name == '/';
-  for (size_t at = 0; at < zip->count; at++) {
-    const char *left = zip->entries[at].name, *right = name;
+  size_t slot = part_slot(name);
+  while (zip->parts[slot]) {
+    int32_t at = zip->parts[slot] - 1;
+    const char *left = zip->archive.entries[at].name, *right = name;
     while (*left && lower(*left) == lower(*right)) {
       left++;
       right++;
     }
     if (!*left && !*right) {
-      return (int32_t)at;
+      return at;
     }
+    slot = (slot + 1) % PART_SLOTS;
   }
   return -1;
 }
@@ -439,7 +462,9 @@ unsigned char *workbook_save(Workbook *book, WorkbookFormat format, size_t *leng
   unsigned char *bytes = NULL;
   *length = 0;
   /* A rejected ChartEx object never reaches the per-format chart writers. */
-  if (book->omitted_chart_ex) return NULL;
+  if (book->omitted_chart_ex) {
+    return NULL;
+  }
   if (format == WORKBOOK_XLSX) {
     return workbook_write_xlsx(book, length);
   }

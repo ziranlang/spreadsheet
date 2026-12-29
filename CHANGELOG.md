@@ -6,7 +6,7 @@
 - Speed up edits to copied formulas and preserve ranges at sheet edges.
 - Speed up creating, updating and calculating workbooks with many defined names.
 - Speed up merging headings in any order and keep them discoverable after row insertion.
-- Speed up opening, editing and exporting XLSX workbooks by reducing XML parsing and formatting work.
+- Speed up opening, editing and exporting XLSX workbooks by indexing package parts and reducing XML parsing and formatting work.
 
 - Keep Excel text escapes within rich-text runs and preserve outer whitespace when editing inline strings, including explicit default spacing.
 - Preserve spaces after tabs in ODS cells and open long runs of spaces faster.
