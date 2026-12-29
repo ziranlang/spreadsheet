@@ -21,6 +21,17 @@ SOUND = [
 ]
 
 
+# Workbook-style names, inherited namespaces and boundaries of plain ASCII runs.
+STRICT = [
+    b'<row><c r="A201" t="inlineStr"><is><t xml:space="preserve"> A &amp; B </t></is></c></row>',
+    b'<r xmlns="urn:one"><v>12.5</v><v xmlns="urn:two"/><v>3</v></r>',
+    b'<r xmlns:p="urn:one"><p:v>1</p:v><v>2</v><p:v/></r>',
+    b'<r a="ab\tcd\r\nef">ab\tcd\r\nef&#233;!</r>',
+    b'<v>abc\x1f</v>', b'<v a="abc\x01"/>', b'<v>abc\xc2</v>',
+    b'<r xmlns:p="urn:one"><p:v></v></r>', b'<v></v', b'<v a="x" a="y"/>',
+]
+
+
 def expected(document: bytes) -> str:
     """What the reader should print, or "failed"."""
     out: list[str] = []
@@ -86,7 +97,7 @@ def damaged(count: int, seed: int) -> list[bytes]:
 
 def main() -> int:
     program = sys.argv[1]
-    documents = [d.encode() for d in SOUND] + [SOUND[4].encode("utf-16")] + damaged(20000, 7)
+    documents = [d.encode() for d in SOUND] + [SOUND[4].encode("utf-16")] + damaged(20000, 7) + STRICT
     with tempfile.NamedTemporaryFile() as file:
         for document in documents:
             file.write(len(document).to_bytes(4, "little") + document)
@@ -108,7 +119,7 @@ def main() -> int:
         accepted += right != "failed"
         seen = "failed" if plain.endswith("failed") else plain
         if seen != right:
-            if doubtful(document):
+            if document not in STRICT and doubtful(document):
                 continue
             failed += 1
             if failed < 12:

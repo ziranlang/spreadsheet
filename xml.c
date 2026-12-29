@@ -386,6 +386,11 @@ static bool read_characters(XmlReader *reader, XmlText *out, unsigned char stop)
             (attribute && (byte == '\n' || byte == '\t'))) {
           break;
         }
+        /* Printable ASCII needs neither UTF-8 decoding nor a range check. */
+        if (byte >= 32 && byte < 128) {
+          reader->at++;
+          continue;
+        }
         uint32_t code = character(reader->bytes, reader->length, &reader->at);
         if (!allowed(code)) {
           fail(reader, "A character is not allowed");
@@ -473,6 +478,9 @@ static XmlEvent open_element(XmlReader *reader) {
   if (!read_name(reader, &reader->store, &prefix, &name)) {
     return fail(reader, "An element has no valid name");
   }
+  /* Save lengths before attributes reuse the rest of the scratch buffer. */
+  size_t local_size = reader->store.length - name;
+  size_t prefix_size = name - prefix;
   int outer = reader->declared_count;
   size_t prefixes[XML_ATTRIBUTES];
   for (;;) {
@@ -515,10 +523,11 @@ static XmlEvent open_element(XmlReader *reader) {
     }
     reader->at++;
     attribute->length = reader->store.length - attribute->value;
-    xml_put_bytes(&reader->store, "", 1);
-    if (reader->store.failed) {
+    if (!reserve(&reader->store, 1)) {
       return fail(reader, "Out of memory");
     }
+    reader->store.text[reader->store.length++] = 0;
+    reader->store.text[reader->store.length] = 0;
     const char *text = reader->store.text;
     if (text[*own] && !strcmp(text + *own, "xml") &&
         !strcmp(text + attribute->name, "space")) {
@@ -566,13 +575,18 @@ static XmlEvent open_element(XmlReader *reader) {
   reader->open[at].name = names->length;
   reader->open[at].space = reader->space;
   reader->open[at].declared = outer;
-  size_t length = strlen(text + name) + 1;
-  xml_put_bytes(names, text + name, length);
-  /* The whole name with its prefix is compared at the end tag. */
-  xml_put_bytes(names, text + prefix, strlen(text + prefix) + 1);
-  if (names->failed) {
+  /* Store local name and prefix together for matching the end tag. */
+  if (!reserve(names, local_size + prefix_size)) {
     return fail(reader, "Out of memory");
   }
+  memcpy(names->text + names->length, text + name, local_size);
+  names->length += local_size;
+  if (prefix_size > 1) {
+    memcpy(names->text + names->length, text + prefix, prefix_size - 1);
+    names->length += prefix_size - 1;
+  }
+  names->text[names->length++] = 0;
+  names->text[names->length] = 0;
   reader->name = names->text + reader->open[at].name;
   return XML_OPEN;
 }

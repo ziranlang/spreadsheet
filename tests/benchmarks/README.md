@@ -46,7 +46,7 @@ These single `text:s` runs isolate expansion, excluding ZIP and workbook loading
 
 ## Mixed XLSX open and edited save
 
-Run `python3 tests/benchmarks/mixed.py` in the module with Git history available.
+The original run used `python3 tests/benchmarks/mixed.py` at `f4d67ae`.
 The two-sheet openpyxl fixture has 400 data rows, styled decimal prices, integers,
 formulas, booleans, accented names, XML entities and multiline notes. The test
 changes A201, checks 400 names, totals and flags before editing and after reopening,
@@ -65,3 +65,41 @@ noisy, so use the interleaved comparison.
 | Edited save including compression | 2876.5 | 2510.0 | 1.15× |
 
 The 20,109-byte output had SHA-256 `4987b626ebef70257b9da490e0c7b26c70c3347ad371507f70b1aca2e07339f4` for both versions.
+
+### Mixed XLSX phase profile
+
+Run `python3 tests/benchmarks/mixed.py` with GNU ld and Git history available.
+The same fixture now runs at 400 and 4,000 data rows (2,400 and 24,000 data
+cells). The baseline uses `f4d67ae:xml.c`. Both builds share all other objects,
+including Formula `42299ab` and ZIP `0c1487a`. The interleaving, warm-up and
+44 samples per version above apply separately to each size. GNU ld wraps
+`workbook_read_xlsx`, `ziran_zip_read` and `ziran_zip_add` at partial link time.
+The table gives independently computed process CPU medians in microseconds.
+Timer overhead is included and phase medians need not sum to total medians.
+
+| Phase | 400 before | 400 after | 4,000 before | 4,000 after |
+| --- | ---: | ---: | ---: | ---: |
+| Open total | 1917 | 1809.5 | 18055 | 16888.5 |
+| ZIP reads on open | 358 | 362 | 2858.5 | 2856.5 |
+| XLSX reader excluding ZIP reads | 1529.5 | 1418 | 14538.5 | 13482 |
+| Other open work | 20 | 21.5 | 657.5 | 534 |
+| Edited save total | 1815.5 | 1707.5 | 15068.5 | 13993 |
+| ZIP reads on save | 367.5 | 367 | 3085 | 3027 |
+| Worksheet patch and other save work | 477.5 | 389.5 | 4990 | 4249.5 |
+| ZIP additions including compression | 955 | 953.5 | 6768 | 6713 |
+
+The XLSX reader accounted for about 80% of baseline open time and sped up
+1.08× at both sizes. The shared XML reader now reuses scanned name lengths,
+reserves stack space once per name and handles ordinary ASCII directly.
+ZIP additions still dominate save. The residual save phase includes validation
+and archive assembly. This measures one edited inline string in a preserved
+package, excluding disk I/O, recalculation checks and independent reopening.
+It does not measure a fresh export, shared strings or other workbook layouts.
+
+All 96 saves per size matched. The 400-row hash is unchanged from above.
+The 151,721-byte 4,000-row output had SHA-256
+`a0866aae329adb42b93b8cb069bf033a05de25ef058b51927e298dba8a925164`.
+Besides comparing every part, openpyxl reopens each distinct output and checks
+all data rows, formula text, boolean types, price formats and the Notes sheet.
+The C engine checks the computed totals. `ZIRAN_BUILD_JOBS=1 python3 tests/run.py xml`
+adds ten strict Expat comparisons for names, whitespace and invalid input.
