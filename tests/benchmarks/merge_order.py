@@ -24,14 +24,15 @@ def verify(path, count):
     assert not cells
 
 
-with tempfile.TemporaryDirectory() as tmp:
-    folder = Path(tmp)
-    tools = build(folder, 'merge_order.c', '9e59023', [run.ROOT / 'document.c'],
-                  {'blocks': '1ed8ae7'})
-    for tool in tools:
-        subprocess.run([tool], check=True)
-    for mode in ('ordered', 'tall', 'reverse', 'shuffled'):
-        print(mode, 'sections total_us merge_us lookup_us')
-        counts = (1000, 10000) if mode == 'tall' else (1000, 10000, 25000)
-        for count in counts:
-            compare(tools, count, folder / f'{mode}.xlsx', verify, mode, rotate=True)
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        tools = build(folder, 'merge_order.c', '9e59023', [run.ROOT / 'document.c'],
+                      {'blocks': '1ed8ae7'})
+        for tool in tools:
+            subprocess.run([tool], check=True)
+        for mode in ('ordered', 'tall', 'reverse', 'shuffled'):
+            print(mode, 'sections total_us merge_us lookup_us')
+            counts = (1000, 10000) if mode == 'tall' else (1000, 10000, 25000)
+            for count in counts:
+                compare(tools, count, folder / f'{mode}.xlsx', verify, mode, rotate=True)

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep formula ranges at the sheet edge when inserting or deleting rows and columns.
 - Speed up creating, updating and calculating workbooks with many defined names.
 - Speed up merging headings in any order and keep them discoverable after row insertion.
 - Read shared strings and export new XLSX workbooks faster by reducing repeated XML scans and formatting.

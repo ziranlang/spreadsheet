@@ -1255,6 +1255,7 @@ static Fate fate_of(const Shift *shift, const Formula *formula, int32_t home,
   const FormulaTree *tree = formula->tree->tree;
   const FormulaEdit *edit = &shift->edit;
   int32_t distance = edit->rows ? home - formula->row : home - formula->column;
+  int32_t limit = edit->rows ? WORKBOOK_ROWS : WORKBOOK_COLUMNS;
   bool touched = false, along = local && delta;
   for (int32_t at = 0; at < tree->reference_count; at++) {
     const FormulaReference *reference = &tree->references[at];
@@ -1280,6 +1281,12 @@ static Fate fate_of(const Shift *shift, const Formula *formula, int32_t home,
       int32_t actual = flags & bit ? place : place + distance;
       bool past = here && actual >= edit->start;
       touched = touched || past;
+      /* Structural edits clip ranges at the grid edge and keep open ends
+       * there. Copy-style relocation would overflow or shorten the range. */
+      if (along && !(flags & FORMULA_ONE_CELL) &&
+          (actual == limit - 1 || actual + delta >= limit)) {
+        along = false;
+      }
       along = along && past && !(flags & bit) &&
               (edit->count > 0 || actual >= edit->start - edit->count);
     }
@@ -1311,13 +1318,17 @@ static Formula *shifted_formula(Workbook *book, const Shift *shift, const Cell *
     return workbook_hold_formula(formula->next);
   }
   FormulaMark mark = formula_mark(&book->arena);
-  FormulaText text, shifted;
+  FormulaText shifted = {.arena = &book->arena};
   Formula *next = NULL;
-  memset(&text, 0, sizeof text);
-  text.arena = &book->arena;
-  shifted = text;
-  workbook_formula_text(cell, row, column, &text);
-  FormulaTree *tree = text.failed ? NULL : formula_parse(text.text, text.length);
+  const FormulaTree *tree = formula->tree->tree;
+  FormulaTree *relocated = NULL;
+  /* Only a shared formula at another origin needs its current spelling parsed. */
+  if (home_row != formula->row || home_column != formula->column) {
+    FormulaText text = {.arena = &book->arena};
+    workbook_formula_text(cell, row, column, &text);
+    relocated = text.failed ? NULL : formula_parse(text.text, text.length);
+    tree = relocated;
+  }
   if (tree) {
     formula_shift(tree, &shift->edit, local, &shifted);
     if (!shifted.failed) {
@@ -1326,7 +1337,7 @@ static Formula *shifted_formula(Workbook *book, const Shift *shift, const Cell *
                                   home_column + (rows ? 0 : delta), formula->array);
     }
   }
-  formula_tree_free(tree);
+  formula_tree_free(relocated);
   formula_release(&book->arena, mark);
   if (!next) {
     book->failed = true;

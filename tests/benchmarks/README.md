@@ -289,3 +289,45 @@ need clearing. The benchmark does not time file I/O or dense-range clearing.
 Transition cases exercise the 128th, 129th, 256th and 257th entries, later
 insertion with equal starts, tall block ends, snapshot restoration and refusing
 an array overlap without clearing earlier cells.
+
+### Structural reference edits
+
+`python3 tests/benchmarks/edit_cost.py` compares `document.c` with `f1ad852`
+using the construction harness. Each line has three inputs and a formula such
+as `=$A$2+B3+SUM($C3:D3)`. The measured edits insert two rows before row 2
+and a column before A, then delete the inserted column and rows. Verification,
+recalculation and export are outside timing. Medians in process CPU µs from
+eight trials per version, one warm-up per process, `cc -std=c99 -O2`.
+
+| Formulas | Insert before → after | Delete before → after | Combined before → after |
+| ---: | ---: | ---: | ---: |
+| 500 | 608 → 433 | 607.5 → 429.5 | 1216.5 → 862.5 |
+| 5,000 | 7169 → 4713.5 | 6888 → 4805.5 | 14057 → 9617.5 |
+
+Formulas at their original position reuse the parsed tree for rewriting.
+Relocated copies still require parsing their current spelling. The driver
+checks formula text and values before edits, after insertion, after deletion
+and after XLSX reload with recalculation. Both builds produce identical XLSX
+bytes. Python checks every formula in XML and Gnumeric `ssconvert --recalc`
+checks every input and result in the exported rectangle. This timing uses
+valid in-grid references whose outputs must agree across revisions.
+
+The ordered merge control uses 16 samples per build with rotation and the same
+XLSX checks as `merge_order.py`. This change does not edit merge handling.
+Small timing differences can reflect system load and code layout.
+
+| Ordered sections | Merge before → after | Lookup before → after | Combined before → after |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 330.5 → 339 | 626.5 → 584 | 965 → 949.5 |
+| 25,000 | 1461 → 1079.5 | 1738.5 → 1634 | 3339.5 → 2697 |
+
+`/usr/bin/python3 tests/reference_edits.py | cmp - tests/cases/reference_edits.txt`
+reproduces the independent Calc fixture with UNO. Twelve scenarios compare
+96 formula texts and 96 calculated values, including copies, mixed anchors,
+range boundaries and cross-sheet references. The XFD insertion case previously
+returned `#REF!` instead of 16380. `tests/cases/reference_edges.txt` separately
+checks the editor's 16,777,216-row grid, reversed and whole-column ranges,
+open ends, undo, ODS reload and deletion semantics. Calc has a shorter grid
+and its handling of deleted additive operands and some open ranges differs
+from the editor's documented rules. `ZIRAN_BUILD_JOBS=1 python3 tests/run.py steps`
+runs both fixtures without requiring Calc at test time.

@@ -1,0 +1,80 @@
+# The workbook grid has 16,777,216 rows. Open ranges keep reaching the edge
+# when their formula moves, even if every endpoint is relative.
+new
+set H8	=ROWS(B3:B16777216)
+set I8	=ROWS(B3:B16777215)
+set J8	=ROWS(B3:B$16777216)
+rows 2 2
+text H10	=ROWS(B5:B16777216)
+H10	16777212
+text I10	=ROWS(B5:B16777216)
+I10	16777212
+text J10	=ROWS(B5:B$16777216)
+J10	16777212
+undo
+rows 2 -1
+text H7	=ROWS(B2:B16777216)
+H7	16777215
+text I7	=ROWS(B2:B16777214)
+I7	16777213
+text J7	=ROWS(B2:B$16777216)
+J7	16777215
+
+# A copied range is judged at its actual location. The original ends at XFC.
+new
+set H8	=COLUMNS(C2:XFC2)
+copy H8	I8
+text I8	=COLUMNS(D2:XFD2)
+columns 2 -1
+text G8	=COLUMNS(B2:XFB2)
+G8	16381
+text H8	=COLUMNS(C2:XFD2)
+H8	16382
+undo
+columns 2 2
+text J8	=COLUMNS(E2:XFD2)
+J8	16380
+text K8	=COLUMNS(F2:XFD2)
+K8	16379
+save ods
+text K8	=COLUMNS(F2:XFD2)
+K8	16379
+
+# The editor substitutes zero for a deleted additive operand. Required
+# references still report an error, including when the deleted address is fixed.
+new
+set C3	9
+set E5	5
+set H8	=$C$3+E5
+set I8	=E5/$C$3
+rows 3 -1
+text H7	=0+E4
+H7	5
+text I7	=E4/#REF!
+I7	#REF!
+undo
+columns 3 -1
+text G8	=0+D5
+G8	5
+text H8	=D5/#REF!
+H8	#REF!
+
+# Reversed endpoints, whole columns and single cells at the boundary.
+new
+set H8	=COLUMNS(XFD2:C2)
+set I8	=COLUMNS(C:XFD)
+set J8	=XFD2
+columns 2 1
+text I8	=COLUMNS(XFD2:D2)
+I8	16381
+text J8	=COLUMNS(D:XFD)
+J8	16381
+text K8	=#REF!
+K8	#REF!
+undo
+columns 2 -1
+text G8	=COLUMNS(XFD2:B2)
+G8	16383
+text H8	=COLUMNS(B:XFD)
+H8	16383
+text I8	=XFC2
