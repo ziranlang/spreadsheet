@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Speed up creating and calculating workbooks with many defined names.
 - Build merged report headings faster and keep merged cells discoverable after inserting rows.
 - Read shared strings and export new XLSX workbooks faster by reducing repeated XML scans and formatting.
 

@@ -966,22 +966,87 @@ static int32_t sheet_count(void *state) {
   return workbook_sheet_count(state);
 }
 
+static int compare_key(const NameKey *key, int32_t sheet, const char *name,
+                       size_t length) {
+  if (key->sheet != sheet) {
+    return key->sheet < sheet ? -1 : 1;
+  }
+  return formula_compare_text(key->name, strlen(key->name), name, length);
+}
+
+static int compare_names(const void *left, const void *right) {
+  const NameKey *a = left, *b = right;
+  int order = compare_key(a, b->sheet, b->name, strlen(b->name));
+  return order ? order : a->index - b->index;
+}
+
+static int32_t name_bound(const Names *names, int32_t sheet, const char *name,
+                          size_t length, bool after) {
+  int32_t low = 0, high = names->indexed;
+  while (low < high) {
+    int32_t mid = low + (high - low) / 2;
+    int order = compare_key(&names->order[mid], sheet, name, length);
+    if (order < 0 || (!order && after)) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  return low;
+}
+
+/* Keep file order in items. Import and undo can supply a whole list at once,
+ * while interactive edits normally add one name between lookups. */
+int32_t workbook_name_index(Workbook *book, int32_t sheet, const char *name,
+                            size_t length, bool last) {
+  Names *names = book->names;
+  if (!names || !names->count) {
+    return -1;
+  }
+  while (names->order_room < names->count) {
+    void *items = names->order;
+    if (!workbook_grow(book, &items, &names->order_room, names->order_room,
+                       sizeof(NameKey))) {
+      return -1;
+    }
+    names->order = items;
+  }
+  if (names->count == names->indexed + 1) {
+    int32_t i = names->indexed;
+    const Name *item = &names->items[i];
+    int32_t at = name_bound(names, item->sheet, item->name, strlen(item->name), true);
+    memmove(names->order + at + 1, names->order + at,
+            (size_t)(i - at) * sizeof(NameKey));
+    names->order[at] = (NameKey){item->name, item->sheet, i};
+    names->indexed++;
+  } else if (names->indexed != names->count) {
+    for (int32_t i = names->indexed; i < names->count; i++) {
+      names->order[i] = (NameKey){names->items[i].name, names->items[i].sheet, i};
+    }
+    qsort(names->order, names->count, sizeof(NameKey), compare_names);
+    names->indexed = names->count;
+  }
+  int32_t at = name_bound(names, sheet, name, length, last) - (last ? 1 : 0);
+  if (at < 0 || at >= names->count ||
+      compare_key(&names->order[at], sheet, name, length)) {
+    return -1;
+  }
+  return names->order[at].index;
+}
+
 static const FormulaTree *find_name(void *state, int32_t sheet, const char *name,
                                     uint32_t length, int32_t *row, int32_t *column,
                                     int32_t *home) {
-  const Workbook *book = state;
-  const Name *found = NULL;
-  int32_t id = book->sheets[sheet]->id;
-  for (int32_t at = 0; book->names && at < book->names->count; at++) {
-    const Name *item = &book->names->items[at];
-    if ((item->sheet == id || (item->sheet < 0 && !found)) &&
-        !formula_compare_text(item->name, strlen(item->name), name, length)) {
-      found = item;
-    }
+  Workbook *book = state;
+  /* For duplicate definitions the last local or first global wins. */
+  int32_t at = workbook_name_index(book, book->sheets[sheet]->id, name, length, true);
+  if (at < 0) {
+    at = workbook_name_index(book, -1, name, length, false);
   }
-  if (!found) {
+  if (at < 0) {
     return NULL;
   }
+  const Name *found = &book->names->items[at];
   *row = found->formula->row;
   *column = found->formula->column;
   *home = found->sheet < 0 ? -1 : sheet;

@@ -195,9 +195,16 @@ typedef struct {
 } Name;
 
 typedef struct {
+  const char *name;
+  int32_t sheet, index;
+} NameKey;
+
+typedef struct {
   uint32_t references;
   int32_t count;
   Name *items;
+  NameKey *order;
+  int32_t indexed, order_room;
 } Names;
 
 /* --------------------------------------------------------- which formulas read what */
@@ -443,6 +450,8 @@ bool workbook_shift_sizes(Workbook *book, Sizes **sizes, int32_t start, int32_t 
 /* The format a cell shows with when its look says FORMAT. */
 const char *workbook_shown_format(const Cell *cell, const char *format);
 /* Forgets who reads what and marks every formula. */
+int32_t workbook_name_index(Workbook *book, int32_t sheet, const char *name,
+                            size_t length, bool last);
 void workbook_unlink(Workbook *book);
 /* Keeps the results of a file just read for formulas that cannot be calculated. */
 void workbook_keep_results(Workbook *book);

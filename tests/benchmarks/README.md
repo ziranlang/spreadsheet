@@ -165,3 +165,24 @@ checks heading and detail lookups. Warm-up XLSX exports match byte for byte and
 Python checks each range, label and amount in worksheet XML. Separate cases
 exercise insertion within a merge, deletion, undo, overlap, unmerge, clearing
 covered values and refusal to merge across an array formula.
+
+### Defined price names
+
+`python3 tests/benchmarks/names.py` compares `document.c` and `links.c` with
+`6f84c84` using the construction protocol above. Each trial defines shuffled
+prices, fills one formula per price in numeric order and reads every result.
+Times are median process CPU µs. Phase medians need not sum to total medians.
+
+| Names | Define before → after | Populate | First calculation | Total | Total speedup |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 270.5 → 160 | 119 → 113 | 539 → 104 | 925.5 → 373.5 | 2.48× |
+| 500 | 3741.5 → 835.5 | 499 → 534 | 10983.5 → 597.5 | 15237.5 → 1987 | 7.67× |
+| 2,000 | 44964.5 → 3387 | 1975 → 2009 | 154052.5 → 2493.5 | 200627.5 → 7931.5 | 25.30× |
+
+Outside timing, warm-up ODS files match byte for byte. Python checks the XML
+for definition order, expressions, formulas and cached values. The engine
+reopens and recalculates each file. Separate checks cover duplicate imports,
+local and global precedence, signed input, case and accent handling, deletion,
+sheet copying and undo. The sorted index costs one key per name plus spare
+capacity. Out-of-order inserts can still shift a long suffix, and deletion
+requires rebuilding the index on the next lookup.

@@ -39,6 +39,7 @@ static void drop_names(Names *names) {
     for (int32_t at = 0; at < names->count; at++) {
       workbook_drop_formula(names->items[at].formula);
     }
+    free(names->order);
     free(names->items);
     free(names);
   }
@@ -608,6 +609,7 @@ bool workbook_delete_sheet(Workbook *book, int32_t at) {
   }
   if (names) {
     names->count = kept;
+    names->indexed = 0;
   }
   Renamed gone = {sheet->name, NULL, -1};
   follow_sheet(book, gone.old, NULL);
@@ -804,21 +806,14 @@ static void append_editing_number(FormulaText *out, const Value *value,
 }
 
 typedef struct {
-  const Workbook *book;
+  Workbook *book;
   int32_t home;
 } NameSearch;
 
 static bool is_name(void *state, const char *name, size_t length) {
   const NameSearch *search = state;
-  const Names *names = search->book->names;
-  for (int32_t at = 0; names && at < names->count; at++) {
-    const Name *item = &names->items[at];
-    if ((item->sheet < 0 || item->sheet == search->home) &&
-        !formula_compare_text(item->name, strlen(item->name), name, length)) {
-      return true;
-    }
-  }
-  return false;
+  return workbook_name_index(search->book, search->home, name, length, false) >= 0 ||
+         workbook_name_index(search->book, -1, name, length, false) >= 0;
 }
 
 /* People also start formulas with a sign or, from older programs, with "@". Text such
@@ -1196,17 +1191,19 @@ bool workbook_set_name(Workbook *book, const char *name, int32_t sheet,
     return false;
   }
   int32_t home = sheet < 0 ? -1 : book->sheets[sheet]->id;
-  int32_t at = 0;
-  while (at < names->count &&
-         (names->items[at].sheet != home ||
-          formula_compare_text(names->items[at].name, strlen(names->items[at].name),
-                               name, strlen(name)))) {
-    at++;
+  int32_t at = workbook_name_index(book, home, name, strlen(name), false);
+  if (book->failed) {
+    workbook_drop_formula(formula);
+    return false;
+  }
+  if (at < 0) {
+    at = names->count;
   }
   if (at < names->count) {
     workbook_drop_formula(names->items[at].formula);
     if (!formula) {
       names->items[at] = names->items[--names->count];
+      names->indexed = 0;
     }
   } else if (formula) {
     void *items = realloc(names->items, (size_t)(names->count + 1) * sizeof(Name));
