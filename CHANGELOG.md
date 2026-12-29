@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Speed up creating, updating and calculating workbooks with many defined names.
-- Speed up tall and out-of-order merged headings and keep them discoverable after row insertion.
+- Speed up merging headings in any order and keep them discoverable after row insertion.
 - Read shared strings and export new XLSX workbooks faster by reducing repeated XML scans and formatting.
 
 - Keep Excel text escapes within rich-text runs and preserve outer whitespace when editing inline strings, including explicit default spacing.

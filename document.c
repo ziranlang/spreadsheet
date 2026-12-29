@@ -1513,7 +1513,8 @@ static bool split_merges(Workbook *book, Merges *merges, int32_t index, int32_t 
   if (!items) {
     return false;
   }
-  if (!merges->block_count) {
+  bool promote = !merges->block_count;
+  if (promote) {
     merges->blocks[0] = (MergeBlock){merges->items, 0, merges->count, 0};
     merges->items = NULL;
     merges->block_count = 1;
@@ -1525,8 +1526,12 @@ static bool split_merges(Workbook *book, Merges *merges, int32_t index, int32_t 
   block[1] = (MergeBlock){items, block->first + cut, MERGE_BLOCK - cut, 0};
   memcpy(items, block->items + cut, (size_t)block[1].count * sizeof(WorkbookArea));
   block->count = cut;
-  measure_block(block);
-  measure_block(block + 1);
+  if (promote || cut < MERGE_BLOCK) {
+    measure_block(block);
+  }
+  if (cut < MERGE_BLOCK) {
+    measure_block(block + 1);
+  }
   merges->block_count++;
   return true;
 }
@@ -1566,6 +1571,19 @@ bool workbook_add_merge(Workbook *book, Sheet *sheet, const WorkbookArea *area) 
   Merges *merges = workbook_own_merges(book, sheet);
   if (!merges) {
     return false;
+  }
+  /* Strictly later rows append in place. Equal starts must still go before
+   * existing entries, and a full tail needs the usual block split. */
+  if (merges->block_count) {
+    MergeBlock *tail = &merges->blocks[merges->block_count - 1];
+    if (tail->count < MERGE_BLOCK && tail->items[tail->count - 1].top < area->top) {
+      keep_merge(merges, &tail->items[tail->count++], *area);
+      if (area->bottom > tail->bottom) {
+        tail->bottom = area->bottom;
+      }
+      merges->count++;
+      return true;
+    }
   }
   int32_t index = merges->block_count ? merge_block(merges, area->top) : 0;
   MergeBlock *block = merges->block_count ? &merges->blocks[index] : NULL;
@@ -1965,23 +1983,26 @@ bool workbook_merge(Workbook *book, int32_t at, const WorkbookArea *area) {
   if (merge_overlap(old->merges, area)) {
     return false;
   }
-  Cells cells = workbook_hold_cells(&old->cells);
-  Cursor cursor = workbook_cursor(&cells, area);
-  bool arrays = false;
+  Cursor cursor = workbook_cursor(&old->cells, area);
+  bool covered = false;
   for (const Cell *cell; (cell = workbook_next(&cursor));) {
-    arrays = arrays || cell->part;
+    if (cell->part) {
+      return false;
+    }
+    covered = covered || cursor.row != area->top || cursor.column != area->left;
   }
-  Sheet *sheet = arrays ? NULL : workbook_edit(book, at);
-  if (sheet) {
-    /* Only the first cell keeps its content. */
+  Sheet *sheet = workbook_edit(book, at);
+  if (sheet && covered) {
+    /* Keep the original cells alive while clearing everything after the anchor. */
+    Cells cells = workbook_hold_cells(&sheet->cells);
     cursor = workbook_cursor(&cells, area);
     while (workbook_next(&cursor)) {
       if (cursor.row != area->top || cursor.column != area->left) {
         put_cell(book, at, sheet, cursor.row, cursor.column, NULL, false);
       }
     }
+    workbook_drop_cells(book, &cells);
   }
-  workbook_drop_cells(book, &cells);
   return sheet && workbook_add_merge(book, sheet, area) && workbook_changed(book);
 }
 

@@ -261,3 +261,31 @@ Several tall ranges can still widen the search. Early insertions update later
 block offsets, and sequential export now resolves logical positions by block.
 Ordered insertion at 25,000 and shuffled insertion at 1,000 cost more in this
 run. Timings exclude export and do not establish an end-to-end file speedup.
+
+### Ordered append follow-up
+
+`python3 tests/benchmarks/merge_order.py` now builds three versions of
+`document.c` together. Each cell below gives median CPU µs for flat `9e59023`,
+initial blocks `1ed8ae7` and the append fix, in that order. Each rotation runs
+forward and backward, giving six invocations per version, each with one warm-up
+and four measured trials. All 11 cases check identical XLSX bytes across the
+three builds, XML contents and reopened range lookups as above.
+
+| Order | Sections | Merge | Lookup | Combined |
+| --- | ---: | ---: | ---: | ---: |
+| Ordered | 1,000 | 57.5 / 56.5 / 31 | 63 / 53 / 54.5 | 121 / 112.5 / 86.5 |
+| Ordered | 10,000 | 542 / 604 / 306 | 708 / 589 / 566 | 1261.5 / 1199 / 885 |
+| Ordered | 25,000 | 1763 / 1659 / 1141.5 | 1804.5 / 1611.5 / 1601 | 3568.5 / 3249.5 / 2741 |
+| Tall | 10,000 | 13909.5 / 921 / 619.5 | 23073 / 630.5 / 634.5 | 37570 / 1532.5 / 1253 |
+| Reverse | 25,000 | 30158 / 2775 / 2512 | 1770.5 / 1606 / 1620 | 31931.5 / 4413 / 4080.5 |
+| Shuffled | 25,000 | 25187 / 11901.5 / 10823 | 1898 / 1679 / 1663 | 27040 / 13661.5 / 12594.5 |
+
+The earlier 17% ordered penalty varied across runs. In this comparison the
+initial blocks were already faster than flat at 25,000 but slower at 10,000.
+The fix beat both at all three ordered sizes. It appends directly to a non-full
+tail, preserves the bottom of an unchanged full block and skips a second cell
+scan when only the heading is populated. Ranges containing other values still
+need clearing. The benchmark does not time file I/O or dense-range clearing.
+Transition cases exercise the 128th, 129th, 256th and 257th entries, later
+insertion with equal starts, tall block ends, snapshot restoration and refusing
+an array overlap without clearing earlier cells.

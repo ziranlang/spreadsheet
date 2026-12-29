@@ -19,6 +19,43 @@ static void check(const Workbook *book, int count, bool tall) {
   }
 }
 
+static void ordered_transitions(void) {
+  Workbook *book = workbook_create(NULL);
+  WorkbookArea area;
+  for (int i = 0; i < 385; i++) {
+    int row = i * 3;
+    int end = row + (i % 128 == 127 ? 2 : 0);
+    if (i % 128 == 0) {
+      assert(workbook_set_cell(book, 0, row, 2, "remove", 6));
+    }
+    assert(workbook_set_cell(book, 0, row, 1, "title", 5));
+    assert(workbook_merge(book, 0, &(WorkbookArea){row, 1, end, 3}));
+    assert(!strcmp(workbook_value(book, 0, row, 1).as.text, "title"));
+    assert(workbook_value(book, 0, row, 2).kind == FORMULA_EMPTY);
+    assert(workbook_merged(book, 0, end, 3, &area) && area.top == row);
+    if (i && i % 128 == 0) {
+      assert(workbook_merged(book, 0, row - 1, 1, &area) && area.top == row - 3);
+      assert(!workbook_merge(book, 0, &(WorkbookArea){row - 1, 3, row, 4}));
+    }
+  }
+  assert(workbook_merge(book, 0, &(WorkbookArea){1152, 5, 1152, 6}));
+  assert(workbook_merge(book, 0, &(WorkbookArea){384, 5, 384, 6}));
+  assert(workbook_merge(book, 0, &(WorkbookArea){1155, 1, 1160, 3}));
+  assert(workbook_merged(book, 0, 1160, 3, &area) && area.top == 1155);
+  assert(!workbook_merge(book, 0, &(WorkbookArea){1159, 2, 1159, 4}));
+  assert(workbook_set_cell(book, 0, 1162, 2, "saved", 5));
+  WorkbookStep *step = workbook_snapshot(book);
+  assert(step && workbook_merge(book, 0, &(WorkbookArea){1161, 1, 1162, 3}));
+  assert(workbook_value(book, 0, 1162, 2).kind == FORMULA_EMPTY);
+  assert(workbook_restore(book, step));
+  workbook_step_free(book, step);
+  assert(!strcmp(workbook_value(book, 0, 1162, 2).as.text, "saved"));
+  assert(workbook_set_array(book, 0, &(WorkbookArea){1163, 1, 1164, 1}, "=1", 2));
+  assert(!workbook_merge(book, 0, &(WorkbookArea){1161, 1, 1164, 3}));
+  assert(!strcmp(workbook_value(book, 0, 1162, 2).as.text, "saved"));
+  workbook_free(book);
+}
+
 static void boundaries(void) {
   Workbook *book = workbook_create(NULL);
   WorkbookArea area;
@@ -85,6 +122,7 @@ static void boundaries(void) {
 
 int main(int argc, char **argv) {
   if (argc == 1) {
+    ordered_transitions();
     boundaries();
     return 0;
   }

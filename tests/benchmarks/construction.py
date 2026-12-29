@@ -12,17 +12,19 @@ sys.path.insert(0, str(HERE.parent))
 import run
 
 
-def build(folder, driver, revision, units):
+def build(folder, driver, revision, units, intermediate=None):
     flags = ['cc', '-std=c99', '-O2']
     common = folder / 'common.o'
     subprocess.run([*flags, '-r', '-nostdlib', HERE / driver,
                     *(p for p in run.SOURCES if p not in units), '-o', common], check=True)
-    tools = [folder / 'baseline', folder / 'current']
+    revisions = {'baseline': revision, **(intermediate or {}), 'current': None}
+    tools = [folder / name for name in revisions]
     for tool in tools:
+        source_revision = revisions[tool.name]
         objects = []
         for unit in units:
-            source = (subprocess.check_output(['git', 'show', revision + ':' + unit.name], cwd=run.ROOT)
-                      if tool == tools[0] else unit.read_bytes())
+            source = (subprocess.check_output(['git', 'show', source_revision + ':' + unit.name], cwd=run.ROOT)
+                      if source_revision else unit.read_bytes())
             objects.append(folder / (unit.name + '.o'))
             subprocess.run([*flags, '-I', run.ROOT, '-x', 'c', '-c', '-', '-o', objects[-1]],
                            input=source, check=True)
@@ -42,10 +44,14 @@ def check_merges(path, count):
         assert list(rows[2*i+1].itertext()) == ['Amount', '42']
 
 
-def compare(tools, count, path, verify, *args):
+def compare(tools, count, path, verify, *args, rotate=False):
     times = {tool: [] for tool in tools}
     reference = None
-    for tool in (*tools, *reversed(tools)):
+    schedule = []
+    for i in range(len(tools) if rotate else 1):
+        order = tools[i:] + tools[:i]
+        schedule.extend(order + order[::-1])
+    for tool in schedule:
         lines = subprocess.check_output([tool, str(count), path, *args], text=True).splitlines()
         assert len(lines) == 4
         times[tool].extend(tuple(map(float, line.split())) for line in lines)
