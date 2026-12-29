@@ -236,8 +236,8 @@ static int extent(const Axis *axis) {
   return axis->entries.count ? axis->entries.count : 1;
 }
 
-static bool accepts(const Pivot *p, const Axis *axis, const Entry *e,
-                    const int *items) {
+static inline bool accepts(const Pivot *p, const Axis *axis, const Entry *e,
+                           const int *items) {
   if (e->skip || e->grand) {
     return e->grand;
   }
@@ -258,59 +258,85 @@ static bool accepts(const Pivot *p, const Axis *axis, const Entry *e,
   return true;
 }
 
-/* On a single-field axis each visible item usually has one position. More
- * complex layouts still need the full subtotal and measure matching rules. */
+/* A detail is keyed by its item sequence, a subtotal by the fixed prefix
+ * before its first wildcard, and a grand total by the empty prefix. Buckets
+ * and links share one allocation, with one-based links so zero ends a chain. */
 typedef struct {
-  int *detail;
-  int count, grand;
-} AxisIndex;
+  int head, next, depth;
+} AxisSlot;
 
-static AxisIndex index_axis(Workbook *book, const Pivot *p, const Axis *axis) {
-  if (axis->fields.count != 1 || axis->measures || axis->entries.count < 16) {
-    return (AxisIndex){0};
+static uint32_t append_item(uint32_t key, int item) {
+  return key * 16777619u + (uint32_t)item + 1;
+}
+
+static AxisSlot *index_axis(Workbook *book, const Pivot *p, const Axis *axis) {
+  int n = axis->entries.count;
+  if (!axis->fields.count || n < 8) {
+    return NULL;
   }
-  int f = AT(axis->fields, int, 0);
-  int count = AT(p->fields, Field, f).items.count;
-  int *detail = workbook_obtain(book, count * sizeof *detail);
-  int grand = -1;
-  if (!detail) {
-    return (AxisIndex){0};
+  AxisSlot *slots = workbook_obtain(book, n * sizeof *slots);
+  if (!slots) {
+    return NULL;
   }
-  for (int i = 0; i < axis->entries.count; i++) {
+  for (int i = n - 1; i >= 0; i--) {
     const Entry *e = &AT(axis->entries, Entry, i);
-    if (e->grand && grand < 0) {
-      grand = i;
+    if (e->skip && !e->grand) {
       continue;
     }
-    if (!e->grand && !e->skip && !e->subtotal && e->indices.count) {
-      int k = AT(e->indices, int, 0);
-      if (k >= 0 && k < count && !detail[k]) {
-        detail[k] = i + 1;
+    uint32_t key = 0;
+    for (int j = 0; !e->grand && j < axis->fields.count; j++) {
+      int f = AT(axis->fields, int, j);
+      if (f == -2) {
         continue;
       }
+      int k = j < e->indices.count ? AT(e->indices, int, j) : -1;
+      const Field *field = &AT(p->fields, Field, f);
+      if (k < 0 || (e->subtotal && AT(field->items, Item, k).index < 0)) {
+        break;
+      }
+      key = append_item(key, k);
+      slots[i].depth++;
     }
-    free(detail);
-    return (AxisIndex){0};
+    AxisSlot *bucket = &slots[key % n];
+    slots[i].next = bucket->head;
+    bucket->head = i + 1;
   }
-  return (AxisIndex){detail, count, grand};
+  return slots;
+}
+
+static int indexed_positions(const Pivot *p, const Axis *axis, const AxisSlot *slots,
+                             const int *items, int *places) {
+  int count = 0, depth = 0;
+  bool detail = false;
+  uint32_t key = 0;
+  for (int j = -1; j < axis->fields.count; j++) {
+    if (j >= 0) {
+      int f = AT(axis->fields, int, j);
+      if (f == -2) {
+        continue;
+      }
+      key = append_item(key, items[f]);
+      depth++;
+    }
+    /* A collision at another depth must never count a subtotal twice. */
+    for (int at = slots[key % axis->entries.count].head; at; at = slots[at - 1].next) {
+      const Entry *e = &AT(axis->entries, Entry, at - 1);
+      if (slots[at - 1].depth == depth && accepts(p, axis, e, items)) {
+        places[count++] = at - 1;
+        detail |= !e->subtotal && !e->grand;
+      }
+    }
+  }
+  return detail ? count : 0;
 }
 
 /* A newly introduced category may need a larger layout. Never silently add
  * it to just the displayed grand total or overwrite surrounding cells. */
-static int positions(const Pivot *p, const Axis *axis, const AxisIndex *index,
+static int positions(const Pivot *p, const Axis *axis, const AxisSlot *slots,
                      const int *items, int *places) {
   /* A layout insertion shifts entry positions. The next pass rebuilds the index. */
-  if (places && index->detail) {
-    int item = items[AT(axis->fields, int, 0)];
-    if (item < 0 || item >= index->count || !index->detail[item]) {
-      return 0;
-    }
-    places[0] = index->detail[item] - 1;
-    if (index->grand < 0) {
-      return 1;
-    }
-    places[1] = index->grand;
-    return 2;
+  if (places && slots) {
+    return indexed_positions(p, axis, slots, items, places);
   }
   if (!axis->entries.count) {
     if (places) {
@@ -704,7 +730,7 @@ static void move_labels(Workbook *book, Sheet *sheet, int at, const Pivot *p,
 
 static bool collect(Workbook *book, Pivot *p, const Pivot *old, bool *expanded,
                     int source, Total *totals, Value *values, int *items, int *rows,
-                    int *columns, const ItemIndex *lookup, const AxisIndex *axes,
+                    int *columns, const ItemIndex *lookup, AxisSlot *const *axes,
                     FilterState *states, bool summarizing, double today) {
   const WorkbookArea *area = &p->source;
   for (int f = 0; f <= area->right - area->left; f++) {
@@ -794,8 +820,8 @@ static bool collect(Workbook *book, Pivot *p, const Pivot *old, bool *expanded,
     if (excluded || summarizing) {
       continue;
     }
-    int nr = positions(p, &p->rows, &axes[0], items, *expanded ? NULL : rows);
-    int nc = positions(p, &p->columns, &axes[1], items, *expanded ? NULL : columns);
+    int nr = positions(p, &p->rows, axes[0], items, *expanded ? NULL : rows);
+    int nc = positions(p, &p->columns, axes[1], items, *expanded ? NULL : columns);
     if (!nr || !nc) {
       if ((!nr && !insert_detail(book, p, old, false, items)) ||
           (!nc && !insert_detail(book, p, old, true, items))) {
@@ -845,7 +871,7 @@ static bool calculate(Workbook *book, Pivot *p, const Pivot *old, int at, int so
   for (int f = 0; !book->failed && f < p->fields.count; f++) {
     index_items(book, &AT(p->fields, Field, f), &lookup[f]);
   }
-  AxisIndex axes[] = {index_axis(book, p, &p->rows), index_axis(book, p, &p->columns)};
+  AxisSlot *axes[] = {index_axis(book, p, &p->rows), index_axis(book, p, &p->columns)};
   bool good = !book->failed, summarize = false;
   double today = NAN;
   size_t remaining = WORKBOOK_RESULTS / sizeof(Total);
@@ -885,8 +911,8 @@ static bool calculate(Workbook *book, Pivot *p, const Pivot *old, int at, int so
   for (int f = 0; lookup && f < p->fields.count; f++) {
     free(lookup[f].keys);
   }
-  free(axes[0].detail);
-  free(axes[1].detail);
+  free(axes[0]);
+  free(axes[1]);
   free(lookup);
   free(states);
   free(values);

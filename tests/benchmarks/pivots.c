@@ -95,6 +95,46 @@ static void categories(const unsigned char *bytes, size_t size, int count,
   workbook_free(book);
 }
 
+static void nested(const unsigned char *bytes, size_t size, int groups, int width) {
+  WorkbookHost host = {0};
+  Workbook *book = workbook_open(&host, bytes, size, NULL);
+  assert(book);
+  int count = groups * width, repeats = 8192 / count;
+  int changed = (count - 1) * 13 % count;
+  int edits = count < 128 ? 40 : 10;
+  for (int i = 0; i < edits; i++) {
+    clock_t start = clock();
+    assert(workbook_set_cell(book, 0, count, 5, i % 2 ? "1" : "2", 1));
+    clock_t end = clock();
+    int row = 1, delta = !(i % 2);
+    for (int g = 0; g < groups; g++) {
+      for (int k = 0; k < width; k++, row++) {
+        expect_cell(book, row, 1, repeats + (g * width + k == changed ? delta : 0));
+        expect_cell(book, row, 2, repeats);
+      }
+      expect_cell(book, row, 1, width * repeats + (g == changed / width ? delta : 0));
+      expect_cell(book, row++, 2, width * repeats);
+    }
+    expect_cell(book, row, 1, count * repeats + delta);
+    expect_cell(book, row, 2, count * repeats);
+    printf("%.3f\n", (end - start) * 1000000.0 / CLOCKS_PER_SEC);
+  }
+  /* A new child must move its parent subtotal and the grand total together. */
+  WorkbookStep *before = workbook_snapshot(book);
+  assert(before);
+  assert(workbook_set_cell(book, 0, 1, 4, "New", 3));
+  expect_cell(book, 1, 1, repeats - 1);
+  expect_cell(book, width + 1, 1, 1);
+  expect_cell(book, width + 2, 1, width * repeats);
+  expect_cell(book, count + groups + 2, 2, count * repeats);
+  assert(workbook_restore(book, before));
+  workbook_step_free(book, before);
+  expect_cell(book, 1, 1, repeats);
+  expect_cell(book, width + 1, 2, width * repeats);
+  expect_cell(book, count + groups + 1, 1, count * repeats);
+  workbook_free(book);
+}
+
 int main(int argc, char **argv) {
   assert(argc == 5);
   FILE *input = fopen(argv[1], "rb");
@@ -108,7 +148,9 @@ int main(int argc, char **argv) {
   size_t read = fread(bytes, 1, (size_t)size, input);
   fclose(input);
   assert(read == (size_t)size);
-  if (!strcmp(argv[2], "categories")) {
+  if (!strcmp(argv[2], "nested")) {
+    nested(bytes, read, atoi(argv[3]), atoi(argv[4]));
+  } else if (!strcmp(argv[2], "categories")) {
     categories(bytes, read, atoi(argv[3]), atoi(argv[4]));
   } else {
     for (int i = 0; i < atoi(argv[3]); i++) {

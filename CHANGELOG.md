@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Speed up edits to pivot tables with many categories.
+- Speed up pivot table edits with many categories, nested groups and subtotals.
 - Preserve XLSX export after pasting unformatted cells into a plain sheet.
 - Speed up edits to copied formulas and preserve ranges at sheet edges.
 - Speed up creating, updating and calculating workbooks with many defined names.

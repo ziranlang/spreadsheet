@@ -32,9 +32,9 @@ measure editor latency or scaling with the number of categories.
 
 ## Refreshing many pivot categories
 
-Run `python3 tests/benchmarks/pivot_categories.py` in the Spreadsheet repository.
-It compiles `pivot_refresh.c` from `48818f14365ecc6439ddd3aa0b4d244d6ca96096`
-and the current source against the same GCC `-O2` objects. Each XLSX fixture has
+The first comparison used `tests/benchmarks/pivot_categories.py` at `b569a05`.
+It compiled `pivot_refresh.c` from `48818f14365ecc6439ddd3aa0b4d244d6ca96096`
+and `b569a05` against the same GCC `-O2` objects. Each XLSX fixture has
 8,192 source rows, mixed-case accented labels, and cache entries in reverse
 order. Every edit checks each category and the grand total. The driver also
 checks adding a category, matching it with different casing and undoing both edits.
@@ -51,9 +51,28 @@ checks and undo are outside the timed interval.
 | 512 | 108,093 | 5,218.5 | 20.71× |
 | 2,048 | 414,391.5 | 6,418 | 64.57× |
 
-These timings cover a single row field and a grand total. Grouped fields,
-subtotals and multi-field layouts use more general matching rules.
+## Nested groups and subtotals
 
+Run `python3 tests/benchmarks/pivot_categories.py` in the Spreadsheet repository.
+The current comparison measures both flat and nested reports against `b569a05`.
+The nested fixtures distribute 8,192 sales across two row fields. Each edit checks
+both sum and count in every detail row, each parent subtotal and the grand total.
+Each launch also inserts a new child, checks the shifted totals and restores the
+original layout using undo. These checks run outside the timed section.
+
+Median CPU time per edit in microseconds on Linux x86-64 with GCC 14.2 `-O2`.
+Both executables run twice in opposite orders. After one warm-up per launch,
+the two smallest layouts have 78 samples each and the larger layouts have 18.
+
+| Groups | Children per group | Before (µs) | Indexed (µs) | Speedup |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 4 | 660 | 630.5 | 1.05× |
+| 8 | 8 | 1,299 | 818 | 1.59× |
+| 64 | 8 | 4,298.5 | 1,056.5 | 4.07× |
+| 8 | 256 | 14,570.5 | 1,228.5 | 11.86× |
+| 256 | 8 | 14,280 | 1,271 | 11.24× |
+
+The four single-field controls ranged from 0.99× to 1.01× in this run.
 
 ## ODS paragraph reader
 
