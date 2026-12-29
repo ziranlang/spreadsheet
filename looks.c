@@ -681,6 +681,10 @@ static const WorkbookLook *replace_look(Workbook *book, const void *state,
 
 bool workbook_copy_looks(Workbook *book, Looks **looks, int32_t row, int32_t column,
                          const Looks *source, const WorkbookArea *area) {
+  /* A plain paste into a plain sheet must not create a style table. */
+  if (!source && !*looks) {
+    return true;
+  }
   int32_t from = area->top;
   while (from <= area->bottom) {
     const Line *line = NULL;

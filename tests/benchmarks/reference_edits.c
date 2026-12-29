@@ -20,20 +20,57 @@ static void check(Workbook *book, int count, int down, int right) {
   }
 }
 
+static void paste_styles(void) {
+  Workbook *book = workbook_create(NULL);
+  assert(book && workbook_set_cell(book, 0, 0, 0, "=B1", 3));
+  WorkbookClip *plain = workbook_copy(book, 0, &(WorkbookArea){0, 0, 0, 0});
+  assert(plain && workbook_paste(book, 0, 1, 0, plain));
+  size_t length;
+  unsigned char *data = workbook_save(book, WORKBOOK_XLSX, &length);
+  assert(data && length);
+  free(data);
+  assert(workbook_style(book, 0, &(WorkbookArea){1, 0, 1, 0}, 0, 0, true));
+  WorkbookClip *bold = workbook_copy(book, 0, &(WorkbookArea){1, 0, 1, 0});
+  assert(bold && workbook_paste(book, 0, 1, 0, plain));
+  assert(!workbook_look(book, 0, 1, 0)->bold);
+  assert(workbook_paste(book, 0, 2, 0, bold));
+  assert(workbook_look(book, 0, 2, 0)->bold);
+  workbook_clip_free(bold);
+  workbook_clip_free(plain);
+  workbook_free(book);
+}
+
 int main(int argc, char **argv) {
-  assert(argc == 3);
+  if (argc == 1) {
+    paste_styles();
+    return 0;
+  }
+  bool copied = argc == 4 && !strcmp(argv[3], "copied");
+  assert(argc == 3 || copied);
   int count = atoi(argv[1]);
   for (int trial = 0; trial < 5; trial++) {
     Workbook *book = workbook_create(NULL);
     assert(book && workbook_set_cell(book, 0, 1, 0, "10", 2));
+    WorkbookClip *clip = NULL;
     for (int i = 0; i < count; i++) {
       char text[96];
       int n = snprintf(text, sizeof text, "%d", i);
       assert(workbook_set_cell(book, 0, i + 2, 1, text, n));
       assert(workbook_set_cell(book, 0, i + 2, 2, "1", 1));
       assert(workbook_set_cell(book, 0, i + 2, 3, "2", 1));
+      if (clip) {
+        assert(workbook_paste(book, 0, i + 2, 4, clip));
+        continue;
+      }
       n = snprintf(text, sizeof text, "=$A$2+B%d+SUM($C%d:D%d)", i + 3, i + 3, i + 3);
       assert(workbook_set_cell(book, 0, i + 2, 4, text, n));
+      if (copied) {
+        clip = workbook_copy(book, 0, &(WorkbookArea){2, 4, 2, 4});
+        assert(clip);
+      }
+    }
+    if (clip) {
+      workbook_clip_free(clip);
     }
     check(book, count, 0, 0);
     clock_t start = clock();
