@@ -152,21 +152,32 @@ static size_t unescape(char *text, size_t length) {
   return out;
 }
 
+/* Each t is its own ST_Xstring. Decode before computing mark offsets and
+ * never combine escape fragments from adjacent runs. */
+static void append_text(Input *in, XmlText *text) {
+  size_t length;
+  const char *part = xml_content(in->xml, &length);
+  if (part && length) {
+    size_t start = text->length;
+    xml_put_bytes(text, part, length);
+    if (!text->failed) {
+      text->length = start + unescape(text->text + start, length);
+      text->text[text->length] = 0;
+    }
+  }
+}
+
 /* 18.4.8: plain text, or runs that look different. The reader stands in the element.
  * TEXT gets the letters and MARKS what .gnumeric files say about them. */
 static bool read_text(Input *in, XmlText *text, XmlText *marks) {
   int depth = in->xml->depth;
-  size_t length;
   text->length = 0;
   if (marks) {
     marks->length = 0;
   }
   while (xml_child(in->xml, depth)) {
     if (named(in, "t")) {
-      const char *part = xml_content(in->xml, &length);
-      if (part) {
-        xml_put_bytes(text, part, length);
-      }
+      append_text(in, text);
     } else if (named(in, "r")) {
       WorkbookLook look = in->book->plain;
       unsigned changes = 0;
@@ -174,10 +185,7 @@ static bool read_text(Input *in, XmlText *text, XmlText *marks) {
       int run = in->xml->depth;
       while (xml_child(in->xml, run)) {
         if (named(in, "t")) {
-          const char *part = xml_content(in->xml, &length);
-          if (part) {
-            xml_put_bytes(text, part, length);
-          }
+          append_text(in, text);
         }
         int properties = in->xml->depth;
         bool looks = named(in, "rPr");
@@ -219,9 +227,6 @@ static bool read_text(Input *in, XmlText *text, XmlText *marks) {
         gnumeric_put_marks(marks, &look, changes, start, text->length);
       }
     }
-  }
-  if (text->length) {
-    text->length = unescape(text->text, text->length);
   }
   return !text->failed && !(marks && marks->failed);
 }
@@ -319,11 +324,14 @@ static const XmlText *plain_formula(Input *in, const char *text, size_t length) 
 static Formula *make_formula(Input *in, const char *text, size_t length, int32_t row,
                              int32_t column, bool array) {
   const XmlText *formula = plain_formula(in, text, length);
-  if (formula->failed) return NULL;
+  if (formula->failed) {
+    return NULL;
+  }
   Formula *result = workbook_table_formula(in->book, in->current, formula->text,
                                            formula->length, row, column, array);
-  return result ? result : loader_formula(in->loader, formula->text, formula->length,
-                                          row, column, array);
+  return result ? result
+                : loader_formula(in->loader, formula->text, formula->length, row,
+                                 column, array);
 }
 
 /* -------------------------------------------------------------------- one sheet */
@@ -686,9 +694,12 @@ static void read_condition(SheetInput *of, const char *areas) {
     for (int at = 0; word && at < 8; at++) {
       code = strcmp(operators[at], word) ? code : at;
     }
-  } else if (!strcmp(type, "colorScale") || !strcmp(type, "dataBar") || !strcmp(type, "iconSet")) {
+  } else if (!strcmp(type, "colorScale") || !strcmp(type, "dataBar") ||
+             !strcmp(type, "iconSet")) {
     if (!xlsx_visual(in->package, &in->looks, of->sheet, areas, type, order)) {
-      in->book->xlsx_omissions |= !strcmp(type,"colorScale") ? OMIT_COLOR_SCALE : !strcmp(type,"dataBar") ? OMIT_DATA_BAR : OMIT_ICON_SET;
+      in->book->xlsx_omissions |= !strcmp(type, "colorScale") ? OMIT_COLOR_SCALE
+                                  : !strcmp(type, "dataBar")  ? OMIT_DATA_BAR
+                                                              : OMIT_ICON_SET;
     }
     return;
   } else {
@@ -1035,7 +1046,8 @@ static bool read_criteria(Input *in, FilterField *field) {
     field->items = !flag_of(in, "percent", false);
     field->count = xml_number(attribute(in, "val"), -1);
     return field->count > 0 && field->count <= (field->items ? 500 : 100) &&
-           (!field->items || floor(field->count) == field->count) && !xml_child(in->xml, 4);
+           (!field->items || floor(field->count) == field->count) &&
+           !xml_child(in->xml, 4);
   }
   bool custom = named(in, "customFilters");
   if (!custom && !named(in, "filters")) {
@@ -1045,8 +1057,10 @@ static bool read_criteria(Input *in, FilterField *field) {
   field->blanks = !custom && flag_of(in, "blank", false);
   int n = 0;
   while (xml_child(in->xml, 4)) {
-    if (!custom && named(in,"dateGroupItem")) {
-      if (!read_date_group(in,field)) return false;
+    if (!custom && named(in, "dateGroupItem")) {
+      if (!read_date_group(in, field)) {
+        return false;
+      }
       n++;
       continue;
     }
@@ -1055,7 +1069,10 @@ static bool read_criteria(Input *in, FilterField *field) {
     }
     const char *val = attribute(in, "val");
     if (!custom) {
-      if (!val || !filter_choice(in->book, field, keep(in, val), isfinite(xml_number(val, NAN)))) return false;
+      if (!val || !filter_choice(in->book, field, keep(in, val),
+                                 isfinite(xml_number(val, NAN)))) {
+        return false;
+      }
       n++;
       continue;
     }
@@ -1138,14 +1155,20 @@ static bool read_worksheet(SheetInput *of) {
         if (event == XML_FAILED || event == XML_END) {
           return false;
         }
-        if (event == XML_CLOSE && in->xml->depth < fallback) fallback = 0;
-        if (event == XML_CLOSE && in->xml->depth < choice) choice = 0;
+        if (event == XML_CLOSE && in->xml->depth < fallback) {
+          fallback = 0;
+        }
+        if (event == XML_CLOSE && in->xml->depth < choice) {
+          choice = 0;
+        }
         if (event == XML_OPEN && xml_is(in->xml, COMPAT, "Fallback")) {
           fallback = in->xml->depth;
         }
         if (event == XML_OPEN && xml_is(in->xml, COMPAT, "Choice")) {
           if (choice || !xml_prefix_is(in->xml, attribute(in, "Requires"), X14)) {
-            if (!fallback) fallback = in->xml->depth;
+            if (!fallback) {
+              fallback = in->xml->depth;
+            }
           } else {
             choice = in->xml->depth - 1;
           }
@@ -1236,7 +1259,11 @@ static bool read_sheet(Input *in, const char *part, int32_t index) {
     const Relation *link = &of.relations.items[i];
     if (!link->external && !strcmp(link->type, "table") &&
         package_open(in->package, link->target, xlsx_spaces) && named(in, "table")) {
-      while (xml_child(in->xml, 1)) if (named(in, "autoFilter")) read_filter(&of);
+      while (xml_child(in->xml, 1)) {
+        if (named(in, "autoFilter")) {
+          read_filter(&of);
+        }
+      }
     }
   }
   xlsx_read_pivots(in->package, sheet, &of.relations);
@@ -1309,7 +1336,8 @@ static void read_workbook(Input *in) {
                             keep(in, xml_get(in->xml, OFFICE_RELATIONS, "id")),
                             !state || !strcmp(state, "visible") ? 0
                             : !strcmp(state, "veryHidden")      ? 2
-                                                                : 1, {0}};
+                                                                : 1,
+                            {0}};
         in->sheets[in->sheet_count++] = entry;
       }
     } else if (named(in, "definedNames")) {
@@ -1390,8 +1418,11 @@ static bool add_names(Input *in, int32_t home) {
       continue;
     }
     Formula *formula = workbook_table_formula(book, NULL, name->text.text,
-                                               name->text.length, 0, 0, false);
-    if (!formula) formula = loader_formula(in->loader, name->text.text, name->text.length, 0, 0, false);
+                                              name->text.length, 0, 0, false);
+    if (!formula) {
+      formula =
+          loader_formula(in->loader, name->text.text, name->text.length, 0, 0, false);
+    }
     good = loader_name(in->loader, name->name, local ? book->sheets[home]->id : -1,
                        formula);
   }
@@ -1439,15 +1470,20 @@ static bool read_all(Input *in, const char *main) {
    * lists for the worksheet pass. Table style and resizing are not exported. */
   for (int32_t at = 0; good && at < in->sheet_count; at++) {
     const Relation *r = xlsx_relation(&relations, in->sheets[at].relation);
-    if (!r || r->external || strcmp(r->type, "worksheet")) continue;
+    if (!r || r->external || strcmp(r->type, "worksheet")) {
+      continue;
+    }
     Relations *links = &in->sheets[at].links;
     xlsx_relations(in->package, r->target, links);
     for (int i = 0; i < links->count; i++) {
       const Relation *link = &links->items[i];
-      if (strcmp(link->type, "table")) continue;
+      if (strcmp(link->type, "table")) {
+        continue;
+      }
       book->xlsx_omissions |= OMIT_TABLE;
-      if (!link->external && package_open(in->package, link->target, xlsx_spaces))
+      if (!link->external && package_open(in->package, link->target, xlsx_spaces)) {
         xlsx_read_table(in->package, book->sheets[at], &in->looks);
+      }
     }
   }
   /* Names of the whole document first, then those of each sheet. */
@@ -1494,7 +1530,9 @@ bool workbook_read_xlsx(Loader *loader, Package *package) {
   xml_free(&in.scratch);
   free(relations.items);
   free(in.texts);
-  for (int i = 0; i < in.sheet_count; i++) free(in.sheets[i].links.items);
+  for (int i = 0; i < in.sheet_count; i++) {
+    free(in.sheets[i].links.items);
+  }
   free(in.sheets);
   free(in.names);
   return good;

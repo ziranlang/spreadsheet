@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep Excel text escapes within rich-text runs and preserve outer whitespace when editing inline strings.
 - Preserve spaces after tabs in ODS cells and open long runs of spaces faster.
 
 - Render all 60 built-in Excel table styles with themed bands, borders and totals.

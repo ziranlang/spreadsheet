@@ -310,8 +310,8 @@ bool xlsx_reproducible(Workbook *book, const unsigned char *bytes, size_t length
 }
 
 /* ECMA-376 part 1, 18.3.1.4 (c), 18.3.1.96 (v) and 18.4 (strings).
- * Replace only the text of a single scalar leaf. Keep the enclosing tags,
- * style, namespaces and every other byte of the worksheet intact. */
+ * Replace one scalar leaf, adding xml:space only when the new text needs it.
+ * Keep style, namespaces and every other byte of the worksheet intact. */
 static bool replace_value(XmlReader *xml, XmlText *out, size_t *copied, const Cell *old,
                           const Cell *cell) {
   if (!cell || !old || cell->formula || old->formula || cell->part || old->part ||
@@ -339,6 +339,20 @@ static bool replace_value(XmlReader *xml, XmlText *out, size_t *copied, const Ce
       return false;
     }
   }
+  bool preserve = text && v->length &&
+                  (strchr(" \t\r\n", v->as.text[0]) ||
+                   strchr(" \t\r\n", v->as.text[v->length - 1]));
+  for (int i = 0; preserve && i < xml->attribute_count; i++) {
+    const XmlAttribute *a = &xml->attributes[i];
+    /* The implicit xml prefix has no entry in the namespace address store. */
+    if (a->space == XML_UNKNOWN && a->address == SIZE_MAX &&
+        !strcmp(xml->store.text + a->name, "space")) {
+      if (strcmp(xml->store.text + a->value, "preserve")) {
+        return false;
+      }
+      preserve = false;
+    }
+  }
   size_t start = xml->at;
   if (xml_next(xml) != XML_TEXT || xml->bytes[start] == '<') {
     return false;
@@ -348,7 +362,12 @@ static bool replace_value(XmlReader *xml, XmlText *out, size_t *copied, const Ce
       xml->problem) {
     return false;
   }
-  xml_put_bytes(out, (const char *)xml->bytes + *copied, start - *copied);
+  if (preserve) {
+    xml_put_bytes(out, (const char *)xml->bytes + *copied, start - 1 - *copied);
+    xml_put(out, " xml:space=\"preserve\">");
+  } else {
+    xml_put_bytes(out, (const char *)xml->bytes + *copied, start - *copied);
+  }
   if (text) {
     inline_text(out, v->as.text, v->length);
   } else if (v->kind == FORMULA_LOGICAL) {
