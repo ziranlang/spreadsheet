@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build merged report headings faster and keep merged cells discoverable after inserting rows.
 - Read shared strings and export new XLSX workbooks faster by reducing repeated XML scans and formatting.
 
 - Keep Excel text escapes within rich-text runs and preserve outer whitespace when editing inline strings, including explicit default spacing.

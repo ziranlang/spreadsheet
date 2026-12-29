@@ -143,3 +143,25 @@ integrity and inline cell counts. Output SHA-256 values were
 (11,836 bytes) and `91729eeec7ae929a8f6d335ac4e9308c7f77fd9737cd1f12de158ac3701f90cf`
 (101,852 bytes). These are text-only sheets. The measurements exclude editing
 shared strings in foreign packages, rich formatting and formula evaluation.
+
+### Building sectioned reports
+
+`python3 tests/benchmarks/construction.py` builds a report with one merged A:D
+heading and a two-cell detail row per section. Median process CPU µs from eight
+samples per build after one warm-up per process, baseline/current/current/baseline,
+Linux `cc -std=c99 -O2`. Only `document.c` differs from `8cb0b40` in the paired
+builds. Construction includes population and merges, excluding checks and export.
+
+| Sections | Construction before → after | Merge phase before → after | Merge speedup |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 1453.5 → 1450 | 252 → 52 | 4.85× |
+| 5,000 | 11397 → 6044.5 | 5583 → 261 | 21.39× |
+| 15,000 | 70120 → 18971.5 | 50834 → 1378.5 | 36.88× |
+
+The sorted row index excludes merges too early or late to overlap. In-order
+appends beyond the last start row need no binary search. Tall merges can widen
+the search and inserting out of order can still move many entries. Every trial
+checks heading and detail lookups. Warm-up XLSX exports match byte for byte and
+Python checks each range, label and amount in worksheet XML. Separate cases
+exercise insertion within a merge, deletion, undo, overlap, unmerge, clearing
+covered values and refusal to merge across an array formula.

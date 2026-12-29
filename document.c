@@ -1426,6 +1426,9 @@ Merges *workbook_own_merges(Workbook *book, Sheet *sheet) {
 
 /* The first joined area that starts at or after ROW. */
 static int32_t merge_from(const Merges *merges, int32_t row) {
+  if (merges->count && merges->items[merges->count - 1].top < row) {
+    return merges->count;
+  }
   int32_t low = 0, high = merges->count;
   while (low < high) {
     int32_t middle = low + (high - low) / 2;
@@ -1436,6 +1439,14 @@ static int32_t merge_from(const Merges *merges, int32_t row) {
     }
   }
   return low;
+}
+
+static void keep_merge(Merges *merges, int32_t at, WorkbookArea area) {
+  merges->items[at] = area;
+  int32_t height = area.bottom - area.top + 1;
+  if (height > merges->tallest) {
+    merges->tallest = height;
+  }
 }
 
 bool workbook_add_merge(Workbook *book, Sheet *sheet, const WorkbookArea *area) {
@@ -1453,10 +1464,8 @@ bool workbook_add_merge(Workbook *book, Sheet *sheet, const WorkbookArea *area) 
   int32_t at = merge_from(merges, area->top);
   memmove(&merges->items[at + 1], &merges->items[at],
           (size_t)(merges->count - at) * sizeof(WorkbookArea));
-  merges->items[at] = *area;
+  keep_merge(merges, at, *area);
   merges->count++;
-  int32_t height = area->bottom - area->top + 1;
-  merges->tallest = height > merges->tallest ? height : merges->tallest;
   return true;
 }
 
@@ -1479,12 +1488,15 @@ static void shift_things(Workbook *book, Sheet *sheet, const FormulaEdit *edit) 
   Merges *merges =
       sheet->merges && sheet->merges->count ? workbook_own_merges(book, sheet) : NULL;
   int32_t kept = 0;
+  if (merges) {
+    merges->tallest = 0;
+  }
   for (int32_t at = 0; merges && at < merges->count; at++) {
     WorkbookArea area = merges->items[at];
     bool stays = edit->rows ? workbook_shift_ends(edit, limit, &area.top, &area.bottom)
                             : workbook_shift_ends(edit, limit, &area.left, &area.right);
     if (stays && (area.top != area.bottom || area.left != area.right)) {
-      merges->items[kept++] = area;
+      keep_merge(merges, kept++, area);
     }
   }
   if (merges) {
@@ -1781,8 +1793,12 @@ bool workbook_merge(Workbook *book, int32_t at, const WorkbookArea *area) {
       (area->top == area->bottom && area->left == area->right)) {
     return false;
   }
-  for (int32_t i = 0; old->merges && i < old->merges->count; i++) {
-    if (workbook_areas_meet(&old->merges->items[i], area)) {
+  /* No earlier merge can reach the new area's first row. */
+  const Merges *merges = old->merges;
+  int32_t first = merges ? merge_from(merges, area->top - merges->tallest + 1) : 0;
+  for (int32_t i = first;
+       merges && i < merges->count && merges->items[i].top <= area->bottom; i++) {
+    if (workbook_areas_meet(&merges->items[i], area)) {
       return false;
     }
   }
@@ -1813,9 +1829,10 @@ bool workbook_unmerge(Workbook *book, int32_t at, const WorkbookArea *area) {
     return false;
   }
   int32_t kept = 0;
+  merges->tallest = 0;
   for (int32_t i = 0; i < merges->count; i++) {
     if (!workbook_areas_meet(&merges->items[i], area)) {
-      merges->items[kept++] = merges->items[i];
+      keep_merge(merges, kept++, merges->items[i]);
     }
   }
   bool found = kept < merges->count;
