@@ -29,3 +29,17 @@ measure editor latency or scaling with the number of categories.
 | Grouped | ODS | 78 | 177 | 296 | 1.23 | 2.50 | 6837 |
 | 4,096 rows | Gnumeric | 8312 | 2721 | 8788 | 1.22 | 339.6 | 86883 |
 | 4,096 rows | ODS | 8217 | 9244 | 17250 | 1.23 | 344.3 | 50813 |
+
+## ODS paragraph reader
+
+Run `python3 tests/benchmarks/paragraph.py` from the module root. GCC `-O2`,
+Linux x86-64, median process CPU µs per paragraph over 11 batches of 1,000
+following one warm-up batch. Each parse allocates and frees the XML reader's
+buffers and checks the full `A` + spaces + `B` output including its terminator.
+These single `text:s` runs isolate expansion, excluding ZIP and workbook loading.
+
+| Spaces | f90819f | Bulk fill | Speedup |
+| ---: | ---: | ---: | ---: |
+| 2 | 0.833 | 0.556 | 1.50× |
+| 4,096 | 23.127 | 0.935 | 24.74× |
+| 32,765 | 180.959 | 1.089 | 166.17× |

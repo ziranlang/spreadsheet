@@ -867,8 +867,8 @@ static void read_heading(XmlReader *xml, XmlText *out) {
         xml_put(out, "\n");
       } else if (xml_is(xml, TEXT, "s")) {
         int64_t count = xml_integer(xml_get(xml, TEXT, "c"), 1);
-        for (; count > 0 && count <= 1000; count--) {
-          xml_put(out, " ");
+        if (count > 0 && count <= 1000) {
+          xml_put_spaces(out, (size_t)count);
         }
       }
       for (size_t at = 0; at < sizeof fields / sizeof *fields && !field; at++) {

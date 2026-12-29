@@ -36,6 +36,14 @@ static bool reserve(XmlText *out, size_t more) {
   return true;
 }
 
+void xml_put_spaces(XmlText *out, size_t count) {
+  if (reserve(out, count)) {
+    memset(out->text + out->length, ' ', count);
+    out->length += count;
+    out->text[out->length] = 0;
+  }
+}
+
 void xml_put_bytes(XmlText *out, const char *text, size_t length) {
   if (reserve(out, length)) {
     memcpy(out->text + out->length, text, length);
@@ -104,7 +112,9 @@ bool xml_fits(const char *text, size_t length, size_t units) {
   for (size_t at = 0; at < length;) {
     uint32_t code = character((const unsigned char *)text, length, &at);
     size_t need = code > 0xffff ? 2 : 1;
-    if (!allowed(code) || units < need) return false;
+    if (!allowed(code) || units < need) {
+      return false;
+    }
     units -= need;
   }
   return true;

@@ -96,6 +96,7 @@ const char *xml_content(XmlReader *reader, size_t *length);
 
 bool xml_fits(const char *text, size_t length, size_t units);
 void xml_put(XmlText *out, const char *text);
+void xml_put_spaces(XmlText *out, size_t count);
 void xml_put_bytes(XmlText *out, const char *text, size_t length);
 /* Text with what needs it escaped. Characters XML cannot hold are dropped. */
 void xml_put_text(XmlText *out, const char *text, size_t length);

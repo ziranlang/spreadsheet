@@ -189,12 +189,13 @@ void ods_read_paragraph(const OdsLooks *looks, XmlReader *xml, XmlText *out,
     }
     if (xml_is(xml, TEXT, "s")) {
       int64_t more = xml_integer(xml_get(xml, TEXT, "c"), 1);
-      for (; more > 0 && more <= 32767; more--) {
-        xml_put(out, " ");
+      if (more > 0 && more <= 32767) {
+        xml_put_spaces(out, (size_t)more);
       }
       space = false;
     } else if (xml_is(xml, TEXT, "tab")) {
       xml_put(out, "\t");
+      space = false;
     } else if (xml_is(xml, TEXT, "line-break")) {
       xml_put(out, "\n");
       space = true;
@@ -1909,25 +1910,34 @@ static bool read_filter_group(Input *in, XmlText *fields, int width, int level) 
       field = (FilterField){0};
       terms = 0;
     }
-    if (!either && (xml_is(in->xml,FILTER_XML,"rule") || xml_is(in->xml,FILTER_XML,"choices"))) {
-      if (!filter_extension(fields, in->xml, width)) return false;
-    } else if (!either && level < 2 && (in_table(in, "filter-and") || in_table(in, "filter-or"))) {
+    if (!either && (xml_is(in->xml, FILTER_XML, "rule") ||
+                    xml_is(in->xml, FILTER_XML, "choices"))) {
+      if (!filter_extension(fields, in->xml, width)) {
+        return false;
+      }
+    } else if (!either && level < 2 &&
+               (in_table(in, "filter-and") || in_table(in, "filter-or"))) {
       if (!read_filter_group(in, fields, width, level + 1)) {
         return false;
       }
     } else {
-      if (index < 0 || index >= width) return false;
+      if (index < 0 || index >= width) {
+        return false;
+      }
       const char *op = table(in, "operator");
       if (either && !field.bucket && in_table(in, "filter-condition") && op &&
           (!field.op[0] || !strcmp(field.op[0], "eq")) &&
           (!field.op[1] || !strcmp(field.op[1], "eq")) &&
           (!strcmp(op, "empty") || !strcmp(op, "="))) {
         const char *type = table(in, "data-type");
-        if (!strcmp(op, "empty")) field.blanks = true;
-        else if (!filter_choice(in->book, &field, keep(in, table(in, "value")),
-                                type && !strcmp(type, "number"))) return false;
+        if (!strcmp(op, "empty")) {
+          field.blanks = true;
+        } else if (!filter_choice(in->book, &field, keep(in, table(in, "value")),
+                                  type && !strcmp(type, "number"))) {
+          return false;
+        }
       } else if (terms >= 2 || field.blanks || field.bucket ||
-          !read_filter_term(in, &field, terms)) {
+                 !read_filter_term(in, &field, terms)) {
         return false;
       }
       field.index = index;
@@ -1964,8 +1974,9 @@ static void read_ranges(Input *in) {
       if (sheet >= 0) {
         XmlText *out = &in->filters[sheet];
         xml_put(out, "<gnm:Filter");
-        if (xml_true(xml_get(in->xml,FILTER_XML,"partial"),false))
-          xml_put_attribute(out,"zf:partial","1");
+        if (xml_true(xml_get(in->xml, FILTER_XML, "partial"), false)) {
+          xml_put_attribute(out, "zf:partial", "1");
+        }
         xml_put(out, " Area=\"");
         put_area(out, &area);
         bool has_fields = false;

@@ -475,7 +475,8 @@ static void put_characters(XmlText *out, const char *text, size_t start, size_t 
   for (size_t at = start; at < end; at++) {
     bool tab = text[at] == '\t';
     bool alone = text[at] == ' ' && at > 0 && at + 1 < length && text[at - 1] != ' ' &&
-                 text[at - 1] != '\n' && text[at + 1] != ' ' && text[at + 1] != '\n';
+                 text[at - 1] != '\t' && text[at - 1] != '\n' && text[at + 1] != ' ' &&
+                 text[at + 1] != '\n';
     if ((text[at] != ' ' && !tab) || alone) {
       continue;
     }

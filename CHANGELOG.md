@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve spaces after tabs in ODS cells and open long runs of spaces faster.
+
 - Render all 60 built-in Excel table styles with themed bands, borders and totals.
 - Read compressed and plain XML Excel region maps, chart data, waterfall totals, worksheet and cached hierarchies, histogram limits, custom ratings, color scales and data bars. Block lossy workbook saves even when chart data is missing.
 - Keep closed workbooks, discarded undo steps and old copies from changing their replacements.
