@@ -30,6 +30,31 @@ measure editor latency or scaling with the number of categories.
 | 4,096 rows | Gnumeric | 8312 | 2721 | 8788 | 1.22 | 339.6 | 86883 |
 | 4,096 rows | ODS | 8217 | 9244 | 17250 | 1.23 | 344.3 | 50813 |
 
+## Refreshing many pivot categories
+
+Run `python3 tests/benchmarks/pivot_categories.py` in the Spreadsheet repository.
+It compiles `pivot_refresh.c` from `48818f14365ecc6439ddd3aa0b4d244d6ca96096`
+and the current source against the same GCC `-O2` objects. Each XLSX fixture has
+8,192 source rows, mixed-case accented labels, and cache entries in reverse
+order. Every edit checks each category and the grand total. The driver also
+checks adding a category, matching it with different casing and undoing both edits.
+
+Each row gives median CPU time per sales edit in microseconds on Linux x86-64.
+The two executables run in forward and reverse order. Each launch drops its
+first sample and keeps five, or 29 for the smallest case. Opening, result
+checks and undo are outside the timed interval.
+
+| Categories | Before (µs) | Indexed (µs) | Speedup |
+| ---: | ---: | ---: | ---: |
+| 4 | 1,456.5 | 1,448 | 1.01× |
+| 64 | 14,740.5 | 3,855 | 3.82× |
+| 512 | 108,093 | 5,218.5 | 20.71× |
+| 2,048 | 414,391.5 | 6,418 | 64.57× |
+
+These timings cover a single row field and a grand total. Grouped fields,
+subtotals and multi-field layouts use more general matching rules.
+
+
 ## ODS paragraph reader
 
 Run `python3 tests/benchmarks/paragraph.py` from the module root. GCC `-O2`,

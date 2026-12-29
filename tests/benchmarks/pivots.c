@@ -4,15 +4,19 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
-static void expect(Workbook *book, int row, int expected) {
-  FormulaValue result = workbook_value(book, 0, row, 15);
+static void expect_cell(Workbook *book, int row, int column, int expected) {
+  FormulaValue result = workbook_value(book, 0, row, column);
   assert(result.kind == FORMULA_NUMBER && result.as.number == expected);
 }
 
-static void sample(const unsigned char *bytes, size_t size,
-                   bool grouped, int repeats) {
+static void expect(Workbook *book, int row, int expected) {
+  expect_cell(book, row, 15, expected);
+}
+
+static void sample(const unsigned char *bytes, size_t size, bool grouped, int repeats) {
   WorkbookHost host = {0};
   clock_t start = clock();
   Workbook *book = workbook_open(&host, bytes, size, NULL);
@@ -57,6 +61,40 @@ static void sample(const unsigned char *bytes, size_t size,
   free(saved);
 }
 
+static void categories(const unsigned char *bytes, size_t size, int count,
+                       int repeats) {
+  WorkbookHost host = {0};
+  Workbook *book = workbook_open(&host, bytes, size, NULL);
+  assert(book);
+  int edits = count < 16 ? 30 : 6;
+  for (int i = 0; i < edits; i++) {
+    clock_t start = clock();
+    assert(workbook_set_cell(book, 0, count, 4, i % 2 ? "1" : "2", 1));
+    clock_t end = clock();
+    int changed = (count - 1) * 13 % count;
+    for (int j = 0; j <= count; j++) {
+      int value = j == count ? repeats * count : repeats;
+      value += !(i % 2) && (j == changed || j == count);
+      expect_cell(book, j + 1, 1, value);
+    }
+    printf("%.3f\n", (end - start) * 1000000.0 / CLOCKS_PER_SEC);
+  }
+  WorkbookStep *before = workbook_snapshot(book);
+  assert(before);
+  assert(workbook_set_cell(book, 0, 1, 3, "New", 3));
+  expect_cell(book, 1, 1, repeats - 1);
+  expect_cell(book, count + 1, 1, 1);
+  expect_cell(book, count + 2, 1, count * repeats);
+  assert(workbook_set_cell(book, 0, 2, 3, "NEW", 3));
+  expect_cell(book, count + 1, 1, 2);
+  expect_cell(book, count + 2, 1, count * repeats);
+  assert(workbook_restore(book, before));
+  workbook_step_free(book, before);
+  expect_cell(book, 1, 1, repeats);
+  expect_cell(book, count + 1, 1, count * repeats);
+  workbook_free(book);
+}
+
 int main(int argc, char **argv) {
   assert(argc == 5);
   FILE *input = fopen(argv[1], "rb");
@@ -70,8 +108,12 @@ int main(int argc, char **argv) {
   size_t read = fread(bytes, 1, (size_t)size, input);
   fclose(input);
   assert(read == (size_t)size);
-  for (int i = 0; i < atoi(argv[3]); i++) {
-    sample(bytes, read, atoi(argv[2]), atoi(argv[4]));
+  if (!strcmp(argv[2], "categories")) {
+    categories(bytes, read, atoi(argv[3]), atoi(argv[4]));
+  } else {
+    for (int i = 0; i < atoi(argv[3]); i++) {
+      sample(bytes, read, atoi(argv[2]), atoi(argv[4]));
+    }
   }
   free(bytes);
   return 0;

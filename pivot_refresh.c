@@ -148,9 +148,72 @@ static int group_index(const Pivot *p, const Field *f, Value value, bool epoch) 
   return index >= 0 && index < size ? (int)index + edges : -1;
 }
 
-static int item_for(const Pivot *p, const Field *field, Value value, bool from_1904) {
-  int group = field->group ? group_index(p, field, value, from_1904) : -1;
+/* Keep display order and the first matching item even when multiple cache
+ * entries have the same label. Empty cells and zero are distinct keys. */
+typedef struct {
+  const Value *value;
+  int item;
+} ItemKey;
+
+typedef struct {
+  ItemKey *keys;
+  int count, indexed;
+} ItemIndex;
+
+static int compare_values(const Value *a, const Value *b) {
+  if (a->kind != b->kind) {
+    return a->kind < b->kind ? -1 : 1;
+  }
+  return formula_compare(a, b);
+}
+
+static int compare_keys(const void *left, const void *right) {
+  const ItemKey *a = left, *b = right;
+  int order = compare_values(a->value, b->value);
+  return order ? order : a->item - b->item;
+}
+
+static void index_items(Workbook *book, const Field *field, ItemIndex *index) {
+  if (field->group || (!field->dimension && !field->page) || field->items.count < 16) {
+    return;
+  }
+  index->keys = workbook_obtain(book, field->items.count * sizeof *index->keys);
+  if (!index->keys) {
+    return;
+  }
   for (int i = 0; i < field->items.count; i++) {
+    int k = AT(field->items, Item, i).index;
+    if (k >= 0 && k < field->values.count) {
+      const Value *v = &AT(field->values, Value, k);
+      if (v->kind > FORMULA_LOGICAL ||
+          (v->kind == FORMULA_NUMBER && !isfinite(v->as.number))) {
+        index->count = 0;
+        return;
+      }
+      index->keys[index->count++] = (ItemKey){v, i};
+    }
+  }
+  qsort(index->keys, index->count, sizeof *index->keys, compare_keys);
+  index->indexed = field->items.count;
+}
+
+static int item_for(const Pivot *p, const Field *field, const ItemIndex *index,
+                    Value value, bool from_1904) {
+  int first = 0, end = index->count;
+  while (first < end) {
+    int mid = first + (end - first) / 2;
+    if (compare_values(index->keys[mid].value, &value) < 0) {
+      first = mid + 1;
+    } else {
+      end = mid;
+    }
+  }
+  if (first < index->count && !compare_values(index->keys[first].value, &value)) {
+    return index->keys[first].item;
+  }
+  /* Expansion appends items during this pass. Only the original prefix was indexed. */
+  int group = field->group ? group_index(p, field, value, from_1904) : -1;
+  for (int i = index->indexed; i < field->items.count; i++) {
     int k = AT(field->items, Item, i).index;
     if (k < 0 || k >= field->values.count) {
       continue;
@@ -195,9 +258,60 @@ static bool accepts(const Pivot *p, const Axis *axis, const Entry *e,
   return true;
 }
 
+/* On a single-field axis each visible item usually has one position. More
+ * complex layouts still need the full subtotal and measure matching rules. */
+typedef struct {
+  int *detail;
+  int count, grand;
+} AxisIndex;
+
+static AxisIndex index_axis(Workbook *book, const Pivot *p, const Axis *axis) {
+  if (axis->fields.count != 1 || axis->measures || axis->entries.count < 16) {
+    return (AxisIndex){0};
+  }
+  int f = AT(axis->fields, int, 0);
+  int count = AT(p->fields, Field, f).items.count;
+  int *detail = workbook_obtain(book, count * sizeof *detail);
+  int grand = -1;
+  if (!detail) {
+    return (AxisIndex){0};
+  }
+  for (int i = 0; i < axis->entries.count; i++) {
+    const Entry *e = &AT(axis->entries, Entry, i);
+    if (e->grand && grand < 0) {
+      grand = i;
+      continue;
+    }
+    if (!e->grand && !e->skip && !e->subtotal && e->indices.count) {
+      int k = AT(e->indices, int, 0);
+      if (k >= 0 && k < count && !detail[k]) {
+        detail[k] = i + 1;
+        continue;
+      }
+    }
+    free(detail);
+    return (AxisIndex){0};
+  }
+  return (AxisIndex){detail, count, grand};
+}
+
 /* A newly introduced category may need a larger layout. Never silently add
  * it to just the displayed grand total or overwrite surrounding cells. */
-static int positions(const Pivot *p, const Axis *axis, const int *items, int *places) {
+static int positions(const Pivot *p, const Axis *axis, const AxisIndex *index,
+                     const int *items, int *places) {
+  /* A layout insertion shifts entry positions. The next pass rebuilds the index. */
+  if (places && index->detail) {
+    int item = items[AT(axis->fields, int, 0)];
+    if (item < 0 || item >= index->count || !index->detail[item]) {
+      return 0;
+    }
+    places[0] = index->detail[item] - 1;
+    if (index->grand < 0) {
+      return 1;
+    }
+    places[1] = index->grand;
+    return 2;
+  }
   if (!axis->entries.count) {
     if (places) {
       places[0] = 0;
@@ -590,7 +704,8 @@ static void move_labels(Workbook *book, Sheet *sheet, int at, const Pivot *p,
 
 static bool collect(Workbook *book, Pivot *p, const Pivot *old, bool *expanded,
                     int source, Total *totals, Value *values, int *items, int *rows,
-                    int *columns, FilterState *states, bool summarizing, double today) {
+                    int *columns, const ItemIndex *lookup, const AxisIndex *axes,
+                    FilterState *states, bool summarizing, double today) {
   const WorkbookArea *area = &p->source;
   for (int f = 0; f <= area->right - area->left; f++) {
     const char *name = AT(p->fields, Field, f).name;
@@ -618,7 +733,7 @@ static bool collect(Workbook *book, Pivot *p, const Pivot *old, bool *expanded,
       if (!field->dimension && !field->page) {
         continue;
       }
-      items[f] = item_for(p, field, values[f], book->from_1904);
+      items[f] = item_for(p, field, &lookup[f], values[f], book->from_1904);
       if (items[f] < 0) {
         items[f] = add_category(book, p, old, f, values[f]);
         if (items[f] < 0) {
@@ -679,8 +794,8 @@ static bool collect(Workbook *book, Pivot *p, const Pivot *old, bool *expanded,
     if (excluded || summarizing) {
       continue;
     }
-    int nr = positions(p, &p->rows, items, *expanded ? NULL : rows);
-    int nc = positions(p, &p->columns, items, *expanded ? NULL : columns);
+    int nr = positions(p, &p->rows, &axes[0], items, *expanded ? NULL : rows);
+    int nc = positions(p, &p->columns, &axes[1], items, *expanded ? NULL : columns);
     if (!nr || !nc) {
       if ((!nr && !insert_detail(book, p, old, false, items)) ||
           (!nc && !insert_detail(book, p, old, true, items))) {
@@ -726,6 +841,11 @@ static bool calculate(Workbook *book, Pivot *p, const Pivot *old, int at, int so
   int *indices =
       workbook_obtain(book, (p->fields.count + height + width) * sizeof *indices);
   FilterState *states = workbook_obtain(book, p->filters.count * sizeof *states);
+  ItemIndex *lookup = workbook_obtain(book, p->fields.count * sizeof *lookup);
+  for (int f = 0; !book->failed && f < p->fields.count; f++) {
+    index_items(book, &AT(p->fields, Field, f), &lookup[f]);
+  }
+  AxisIndex axes[] = {index_axis(book, p, &p->rows), index_axis(book, p, &p->columns)};
   bool good = !book->failed, summarize = false;
   double today = NAN;
   size_t remaining = WORKBOOK_RESULTS / sizeof(Total);
@@ -751,7 +871,7 @@ static bool calculate(Workbook *book, Pivot *p, const Pivot *old, int at, int so
   for (int pass = summarize ? 0 : 1; good && pass <= 1; pass++) {
     good = collect(book, p, old, expanded, source, totals, values, indices,
                    indices + p->fields.count, indices + p->fields.count + height,
-                   states, pass == 0, today);
+                   lookup, axes, states, pass == 0, today);
     for (int i = 0; good && !pass && i < p->filters.count; i++) {
       const PivotFilter *f = &AT(p->filters, PivotFilter, i);
       if (f->rank) {
@@ -762,6 +882,12 @@ static bool calculate(Workbook *book, Pivot *p, const Pivot *old, int at, int so
   for (int i = 0; states && i < p->filters.count; i++) {
     free(states[i].items);
   }
+  for (int f = 0; lookup && f < p->fields.count; f++) {
+    free(lookup[f].keys);
+  }
+  free(axes[0].detail);
+  free(axes[1].detail);
+  free(lookup);
   free(states);
   free(values);
   free(indices);
