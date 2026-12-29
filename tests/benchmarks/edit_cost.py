@@ -33,18 +33,18 @@ def verify(path, count):
 
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
-    tools = build(folder, 'reference_edits.c', 'c7f93fe', [run.ROOT / 'document.c'])
+    tools = build(folder, 'reference_edits.c', '7a1c4c1', [run.ROOT / 'document.c'])
     for tool in tools:
         subprocess.run([tool], check=True)
     for count in (500, 5000):
         print('typed formulas total_us insert_us delete_us')
-        compare(tools, count, folder / 'edited.xlsx', verify)
+        compare(tools, count, folder / 'edited.xlsx', verify, rotate=True)
 
         print('copied formulas total_us insert_us delete_us')
-        compare(tools, count, folder / 'copied.xlsx', verify, 'copied')
+        compare(tools, count, folder / 'copied.xlsx', verify, 'copied', rotate=True)
         assert (folder / 'copied.xlsx').read_bytes() == (folder / 'edited.xlsx').read_bytes()
 
-    tools = build(folder, 'merge_order.c', 'c7f93fe', [run.ROOT / 'document.c'])
+    tools = build(folder, 'merge_order.c', '7a1c4c1', [run.ROOT / 'document.c'])
     print('ordered sections total_us merge_us lookup_us')
     for count in (10000, 25000):
         compare(tools, count, folder / 'ordered.xlsx', verify_merges, 'ordered', rotate=True)

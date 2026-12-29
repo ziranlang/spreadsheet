@@ -78,3 +78,50 @@ G8	16383
 text H8	=COLUMNS(B:XFD)
 H8	16383
 text I8	=XFC2
+
+# Copies that reach the edge must clip independently of their origin.
+new
+set B2	5
+set H8	=$B$2+COLUMNS(C2:XFA2)
+copy H8	I8
+copy H8	K8
+columns 2 2
+text J8	=$D$2+COLUMNS(E2:XFC2)
+text K8	=$D$2+COLUMNS(F2:XFD2)
+text M8	=$D$2+COLUMNS(H2:XFD2)
+M8	16382
+undo
+text K8	=$B$2+COLUMNS(F2:XFD2)
+columns 2 1
+text L8	=$C$2+COLUMNS(G2:XFD2)
+
+# Repeated structural edits must preserve the individual dependencies of each copy.
+new
+set B2	10
+set C3	1
+set C4	2
+set E3	=$B$2+C3
+copy E3	E4
+rows 2 2
+columns 1 1
+text F5	=$C$4+D5
+text F6	=$C$4+D6
+F5	11
+F6	12
+set D6	7
+F5	11
+F6	17
+set C4	20
+F5	21
+F6	27
+rows 2 -2
+columns 1 -1
+text E3	=$B$2+C3
+text E4	=$B$2+C4
+E3	21
+E4	27
+rows 4 1
+text E5	=$B$2+C5
+E5	27
+undo
+E4	27

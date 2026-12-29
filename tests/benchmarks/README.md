@@ -292,7 +292,7 @@ an array overlap without clearing earlier cells.
 
 ### Structural reference edits
 
-`python3 tests/benchmarks/edit_cost.py` compares `document.c` with `f1ad852`
+The original `edit_cost.py` run compared `document.c` with `f1ad852`
 using the construction harness. Each line has three inputs and a formula such
 as `=$A$2+B3+SUM($C3:D3)`. The measured edits insert two rows before row 2
 and a column before A, then delete the inserted column and rows. Verification,
@@ -331,3 +331,30 @@ open ends, undo, ODS reload and deletion semantics. Calc has a shorter grid
 and its handling of deleted additive operands and some open ranges differs
 from the editor's documented rules. `ZIRAN_BUILD_JOBS=1 python3 tests/run.py steps`
 runs both fixtures without requiring Calc at test time.
+
+### Repeated edits to copied formulas
+
+`taskset -c 31 python3 tests/benchmarks/edit_cost.py` compares `document.c`
+against `7a1c4c1` on one logical CPU. Choose an available CPU on other hosts.
+The same edits run on independently entered formulas and on a column filled
+from E3 using copy and paste. Each version runs four times in rotating order,
+with one warm-up and four measured trials per process. The table gives medians
+of 16 process CPU times in µs. Combined times are measured per trial before
+taking the median. Both versions and both entry methods produced identical
+XLSX bytes at each size. XML inspection and Gnumeric recalculation checked all
+5,500 rows per entry method outside timing.
+
+| Entry and rows | Insert before → after | Delete before → after | Combined before → after |
+| --- | ---: | ---: | ---: |
+| Copied 500 | 632 → 161 | 551.5 → 158.5 | 1217.5 → 320.5 |
+| Copied 5,000 | 6536 → 1838 | 5656.5 → 1915.5 | 12249.5 → 3774.5 |
+| Typed 500 | 498.5 → 500.5 | 488.5 → 494 | 1013.5 → 1019.5 |
+| Typed 5,000 | 5507.5 → 5707.5 | 5975 → 5626 | 11643 → 11114.5 |
+
+Edits to copied formulas were 3.80× and 3.25× faster. The typed controls
+stayed within 5%. Ordered merge and lookup totals went from 904.5 to 895.5 µs
+for 10,000 sections and from 2378 to 2332.5 µs for 25,000 sections.
+Small differences varied between runs. Reuse applies to copies down or across
+when the origin and all reference endpoints move together. The benchmark
+uses one filled column. Interleaved fills may displace each other from the
+single saved entry. Edits that clip ranges still rewrite them individually.

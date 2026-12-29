@@ -1294,6 +1294,48 @@ static Fate fate_of(const Shift *shift, const Formula *formula, int32_t home,
   return touched ? (along ? MOVES_ALONG : REWRITTEN) : STAYS;
 }
 
+/* A fill down or across shares one parsed formula. When every endpoint moves
+ * by the edit's full distance, the rewritten origin also describes its copies.
+ * Bound the fill before any relative endpoint could reach the grid edge. */
+typedef struct {
+  const Formula *source;
+  Formula *result;
+  int32_t down, right;
+} ShiftedFill;
+
+static void remember_fill(ShiftedFill *fill, const FormulaEdit *edit,
+                          const Formula *source, Formula *result) {
+  const FormulaTree *tree = source->tree->tree;
+  int32_t first = edit->start + (edit->count < 0 ? -edit->count : 0);
+  int32_t extra = edit->count > 0 ? edit->count : 0;
+  int32_t bottom = WORKBOOK_ROWS - 1 - (edit->rows ? extra + 1 : 0);
+  int32_t right = WORKBOOK_COLUMNS - 1 - (edit->rows ? 0 : extra + 1);
+  ShiftedFill next = {source, result, bottom, right};
+  for (int32_t i = 0; i < tree->reference_count; i++) {
+    const FormulaReference *ref = &tree->references[i];
+    if (ref->sheet_length ||
+        (ref->flags & (FORMULA_WHOLE_ROWS | FORMULA_WHOLE_COLUMNS))) {
+      return;
+    }
+    for (int end = 0; end < (ref->flags & FORMULA_ONE_CELL ? 1 : 2); end++) {
+      int32_t row = end ? ref->last_row : ref->row;
+      int32_t column = end ? ref->last_column : ref->column;
+      if ((edit->rows ? row : column) < first || row > bottom || column > right) {
+        return;
+      }
+      if (!(ref->flags & (end ? FORMULA_FIXED_LAST_ROW : FORMULA_FIXED_ROW)) &&
+          bottom - row < next.down) {
+        next.down = bottom - row;
+      }
+      if (!(ref->flags & (end ? FORMULA_FIXED_LAST_COLUMN : FORMULA_FIXED_COLUMN)) &&
+          right - column < next.right) {
+        next.right = right - column;
+      }
+    }
+  }
+  *fill = next;
+}
+
 /* The formula of a cell after an edit, for the caller to hold. */
 static Formula *shifted_formula(Workbook *book, const Shift *shift, const Cell *cell,
                                 int32_t row, int32_t column, int32_t delta,
@@ -1358,6 +1400,8 @@ static int32_t shifted_place(const FormulaEdit *edit, int32_t place) {
 static bool shift_cells(Workbook *book, const Shift *shift, int32_t at, Cells *next) {
   const FormulaEdit *edit = &shift->edit;
   bool local = at == shift->sheet;
+  /* The old and new cell stores hold both formulas throughout this pass. */
+  ShiftedFill fill = {0};
   bool changed = false;
   const Cells *cells = &book->sheets[at]->cells;
   Cursor cursor = workbook_cursor(cells, NULL);
@@ -1374,8 +1418,21 @@ static bool shift_cells(Workbook *book, const Shift *shift, int32_t at, Cells *n
     }
     Cell *moved = cell;
     if (cell->formula) {
-      Formula *formula =
-          shifted_formula(book, shift, cell, row, column, target - place, local);
+      Formula *source = cell->formula;
+      Formula *formula;
+      bool shared = target != place && source->references > 1 && !cell->part &&
+                    !source->array;
+      if (shared && fill.source == source && row >= source->row &&
+          row - source->row <= fill.down && column >= source->column &&
+          column - source->column <= fill.right) {
+        formula = workbook_hold_formula(fill.result);
+      } else {
+        formula = shifted_formula(book, shift, cell, row, column, target - place, local);
+        if (shared && formula && formula->tree != source->tree && row == source->row &&
+            column == source->column) {
+          remember_fill(&fill, edit, source, formula);
+        }
+      }
       if (formula == cell->formula) {
         workbook_drop_formula(formula);
       } else {

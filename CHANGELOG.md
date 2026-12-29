@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Preserve XLSX export after pasting unformatted cells into a plain sheet.
-- Keep formula ranges at the sheet edge when inserting or deleting rows and columns.
+- Speed up edits to copied formulas and preserve ranges at sheet edges.
 - Speed up creating, updating and calculating workbooks with many defined names.
 - Speed up merging headings in any order and keep them discoverable after row insertion.
 - Read shared strings and export new XLSX workbooks faster by reducing repeated XML scans and formatting.
