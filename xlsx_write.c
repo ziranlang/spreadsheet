@@ -194,7 +194,7 @@ static bool worksheet(Workbook *book, Sheet *sheet, XmlText *out, bool convertin
     xml_put_integer(out, "count", merges->count);
     xml_put(out, ">");
     for (int i = 0; i < merges->count; i++) {
-      const WorkbookArea *area = &merges->items[i];
+      const WorkbookArea *area = workbook_merge_at(merges, i);
       if (!fits(area->bottom, area->right)) {
         return false;
       }

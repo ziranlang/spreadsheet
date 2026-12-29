@@ -47,3 +47,18 @@ if (!plain.sheetLayout(0, 2)?.features.includes("definedNames")) {
   throw new Error("Explicit print area would be lost");
 }
 plain.free();
+
+const sections = createWorkbook()!;
+for (let i = 299; i >= 0; i--) {
+  sections.formatRange(0, i * 2, 1, i * 2, 3, 513);
+}
+const report = sections.sheetLayout(0, 300);
+if (!report || report.merges.length !== 300) {
+  throw new Error("Incomplete merged sections");
+}
+for (let i = 0; i < 300; i++) {
+  if (report.merges[i].startRow !== i * 2 || report.merges[i].endCol !== 3) {
+    throw new Error("Merged sections out of order");
+  }
+}
+sections.free();

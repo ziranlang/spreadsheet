@@ -118,7 +118,7 @@ static char *print_book(Workbook *book) {
     put_sizes(&out, "row", sheet->rows);
     put_sizes(&out, "column", sheet->columns);
     for (int32_t i = 0; sheet->merges && i < sheet->merges->count; i++) {
-      const WorkbookArea *area = &sheet->merges->items[i];
+      const WorkbookArea *area = workbook_merge_at(sheet->merges, i);
       put_line(&out, "merge %g %g %g %g\n", area->top, area->left, area->bottom,
                area->right);
     }

@@ -469,7 +469,7 @@ int32_t file_rows(Workbook *book, int32_t at) {
     need = last > need ? last : need;
   }
   for (int32_t i = 0; sheet->merges && i < sheet->merges->count; i++) {
-    int32_t last = sheet->merges->items[i].bottom + 1;
+    int32_t last = workbook_merge_at(sheet->merges, i)->bottom + 1;
     need = last > need ? last : need;
   }
   while (rows < need) {

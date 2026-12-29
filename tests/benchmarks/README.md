@@ -222,3 +222,42 @@ and from 95529 to 481 µs against the intermediate index. The index now moves
 the affected suffix and repairs the swapped entry, preserving duplicate order.
 Removing many keys can still move a quadratic number of bytes. Both runs
 verify that only the expected definitions remain in the saved ODS.
+
+### Tall labels and insertion order
+
+`python3 tests/benchmarks/merge_order.py` compares `document.c` from `9e59023`
+with the current implementation using the same headers, consumers, compiler
+and eight-sample construction protocol above. Each sheet has a B:E heading
+and a numeric detail row per section. Shuffled order uses a coprime stride of
+7919. Tall adds a single column A label spanning the entire ordered report.
+Times in median process CPU µs include merging and checking one hit and one
+miss per heading, plus one label lookup per section for tall. Population,
+export, reload and XML checks are outside timing. Medians are independent.
+
+| Order | Sections | Merge before → after | Lookup before → after | Total before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Ordered | 1,000 | 51.5 → 50.5 | 66.5 → 46.5 | 118 → 96.5 |
+| Ordered | 10,000 | 784 → 760 | 706 → 597.5 | 1480.5 → 1396.5 |
+| Ordered | 25,000 | 1350 → 1574.5 | 1756.5 → 1541 | 3131 → 3134 |
+| Tall | 1,000 | 175.5 → 69.5 | 332.5 → 52.5 | 507.5 → 117.5 |
+| Tall | 10,000 | 12846 → 810 | 21391.5 → 635.5 | 34844.5 → 1462 |
+| Reverse | 1,000 | 91 → 65.5 | 51.5 → 50.5 | 143 → 118 |
+| Reverse | 10,000 | 5141 → 928.5 | 685.5 → 616 | 5828.5 → 1529 |
+| Reverse | 25,000 | 30379.5 → 3168.5 | 1787 → 1683.5 | 32171.5 → 4925 |
+| Shuffled | 1,000 | 122 → 127.5 | 67 → 59 | 191 → 184.5 |
+| Shuffled | 10,000 | 5169 → 3260.5 | 735.5 → 640.5 | 5886.5 → 3911 |
+| Shuffled | 25,000 | 21193 → 8707 | 1768 → 1620 | 22971 → 10323.5 |
+
+Every pair produced identical XLSX bytes. Python verifies every merge reference,
+label and amount in worksheet XML. The C driver reopens and queries each sheet.
+It also round-trips 647 ranges through XLSX, ODS and Gnumeric, including equal
+start rows and two equally tall labels. Cases cover overlap rejection, row edits,
+copy/paste, undo, emptying and repopulating a shared list. `tests/layout.ts`
+checks the ZX layout order for 300 reverse-inserted ranges.
+
+The tallest range is checked separately when it alone can reach a query.
+Blocks of up to 128 ranges bound data movement and skip groups ending too early.
+Several tall ranges can still widen the search. Early insertions update later
+block offsets, and sequential export now resolves logical positions by block.
+Ordered insertion at 25,000 and shuffled insertion at 1,000 cost more in this
+run. Timings exclude export and do not establish an end-to-end file speedup.

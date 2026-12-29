@@ -1762,7 +1762,7 @@ static bool put_sheet(Workbook *book, XmlText *out, int32_t index, Numbers *numb
     xml_put(out, "<gnm:MergedRegions>");
     for (int32_t at = 0; at < sheet->merges->count; at++) {
       xml_put(out, "<gnm:Merge>");
-      put_area(out, &sheet->merges->items[at]);
+      put_area(out, workbook_merge_at(sheet->merges, at));
       xml_put(out, "</gnm:Merge>");
     }
     xml_put(out, "</gnm:MergedRegions>\n");

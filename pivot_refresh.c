@@ -506,7 +506,7 @@ static bool room_for_layout(Workbook *book, int at, const Pivot *old, const Pivo
     return false;
   }
   for (int i = 0; sheet->merges && i < sheet->merges->count; i++) {
-    if (workbook_areas_meet(&sheet->merges->items[i], &p->area)) {
+    if (workbook_areas_meet(workbook_merge_at(sheet->merges, i), &p->area)) {
       return false;
     }
   }

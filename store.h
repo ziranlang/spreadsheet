@@ -148,12 +148,38 @@ typedef struct {
 } Sizes;
 
 typedef struct {
+  WorkbookArea *items;
+  int32_t first, count, bottom;
+} MergeBlock;
+
+typedef struct {
   uint32_t references;
   int32_t count, room;
-  /* By first row. TALLEST is how many rows one of them covers at most. */
+  /* Small lists use a single growable array. Larger lists split by first row. */
   WorkbookArea *items;
-  int32_t tallest;
+  /* Only peak can start earlier than the bound given by the second height. */
+  int32_t tallest, second;
+  WorkbookArea peak;
+  MergeBlock *blocks;
+  int32_t block_count, block_room;
 } Merges;
+
+static inline WorkbookArea *workbook_merge_at(const Merges *merges, int32_t index) {
+  if (!merges->block_count) {
+    return &merges->items[index];
+  }
+  int32_t low = 0, high = merges->block_count;
+  while (low + 1 < high) {
+    int32_t mid = low + (high - low) / 2;
+    if (merges->blocks[mid].first <= index) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+  const MergeBlock *block = &merges->blocks[low];
+  return &block->items[index - block->first];
+}
 
 typedef struct {
   uint32_t references;

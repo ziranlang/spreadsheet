@@ -127,6 +127,10 @@ Sheet *workbook_new_sheet(Workbook *book, const char *name) {
 
 void workbook_drop_merges(Merges *merges) {
   if (merges && --merges->references == 0) {
+    for (int32_t i = 0; i < merges->block_count; i++) {
+      free(merges->blocks[i].items);
+    }
+    free(merges->blocks);
     free(merges->items);
     free(merges);
   }
@@ -1401,6 +1405,8 @@ bool workbook_shift_ends(const FormulaEdit *edit, int32_t limit, int32_t *first,
   return *first <= *last;
 }
 
+enum { MERGE_BLOCK = 128 };
+
 Merges *workbook_own_merges(Workbook *book, Sheet *sheet) {
   Merges *old = sheet->merges;
   if (old && old->references == 1) {
@@ -1411,30 +1417,53 @@ Merges *workbook_own_merges(Workbook *book, Sheet *sheet) {
     return NULL;
   }
   merges->references = 1;
-  if (old) {
-    merges->items = workbook_obtain(book, (size_t)old->count * sizeof(WorkbookArea));
+  if (old && old->block_count) {
+    merges->blocks =
+        workbook_obtain(book, (size_t)old->block_count * sizeof(MergeBlock));
+    if (!merges->blocks) {
+      free(merges);
+      return NULL;
+    }
+    merges->block_room = old->block_count;
+    for (int32_t i = 0; i < old->block_count; i++) {
+      MergeBlock block = old->blocks[i];
+      block.items = workbook_obtain(book, MERGE_BLOCK * sizeof(WorkbookArea));
+      if (!block.items) {
+        workbook_drop_merges(merges);
+        return NULL;
+      }
+      memcpy(block.items, old->blocks[i].items,
+             (size_t)block.count * sizeof(WorkbookArea));
+      merges->blocks[merges->block_count++] = block;
+    }
+  } else if (old && old->count) {
+    merges->room = old->room;
+    merges->items = workbook_obtain(book, (size_t)old->room * sizeof(WorkbookArea));
     if (!merges->items) {
       free(merges);
       return NULL;
     }
     memcpy(merges->items, old->items, (size_t)old->count * sizeof(WorkbookArea));
-    merges->count = merges->room = old->count;
+  }
+  if (old) {
+    merges->count = old->count;
     merges->tallest = old->tallest;
+    merges->second = old->second;
+    merges->peak = old->peak;
     old->references--;
   }
   sheet->merges = merges;
   return merges;
 }
 
-/* The first joined area that starts at or after ROW. */
-static int32_t merge_from(const Merges *merges, int32_t row) {
-  if (merges->count && merges->items[merges->count - 1].top < row) {
-    return merges->count;
+static int32_t merge_from(const WorkbookArea *items, int32_t count, int32_t row) {
+  if (count && items[count - 1].top < row) {
+    return count;
   }
-  int32_t low = 0, high = merges->count;
+  int32_t low = 0, high = count;
   while (low < high) {
     int32_t middle = low + (high - low) / 2;
-    if (merges->items[middle].top < row) {
+    if (items[middle].top < row) {
       low = middle + 1;
     } else {
       high = middle;
@@ -1443,11 +1472,93 @@ static int32_t merge_from(const Merges *merges, int32_t row) {
   return low;
 }
 
-static void keep_merge(Merges *merges, int32_t at, WorkbookArea area) {
-  merges->items[at] = area;
+/* First block whose last starting row reaches row, or the last block for appends. */
+static int32_t merge_block(const Merges *merges, int32_t row) {
+  int32_t low = 0, high = merges->block_count - 1;
+  const MergeBlock *last = &merges->blocks[high];
+  if (last->items[0].top < row) {
+    return high;
+  }
+  while (low < high) {
+    int32_t mid = low + (high - low) / 2;
+    const MergeBlock *block = &merges->blocks[mid];
+    if (block->items[block->count - 1].top < row) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  return low;
+}
+
+static void measure_block(MergeBlock *block) {
+  block->bottom = 0;
+  for (int32_t i = 0; i < block->count; i++) {
+    if (block->items[i].bottom > block->bottom) {
+      block->bottom = block->items[i].bottom;
+    }
+  }
+}
+
+/* A full block splits in half except for ordered appends, which start a fresh block. */
+static bool split_merges(Workbook *book, Merges *merges, int32_t index, int32_t at) {
+  void *blocks = merges->blocks;
+  /* Promotion from flat storage needs two slots even after a full unmerge. */
+  int32_t used = merges->block_count ? merges->block_count : 1;
+  if (!workbook_grow(book, &blocks, &merges->block_room, used, sizeof(MergeBlock))) {
+    return false;
+  }
+  merges->blocks = blocks;
+  WorkbookArea *items = workbook_obtain(book, MERGE_BLOCK * sizeof(WorkbookArea));
+  if (!items) {
+    return false;
+  }
+  if (!merges->block_count) {
+    merges->blocks[0] = (MergeBlock){merges->items, 0, merges->count, 0};
+    merges->items = NULL;
+    merges->block_count = 1;
+  }
+  MergeBlock *block = &merges->blocks[index];
+  memmove(block + 2, block + 1,
+          (size_t)(merges->block_count - index - 1) * sizeof *block);
+  int32_t cut = at == MERGE_BLOCK ? MERGE_BLOCK : MERGE_BLOCK / 2;
+  block[1] = (MergeBlock){items, block->first + cut, MERGE_BLOCK - cut, 0};
+  memcpy(items, block->items + cut, (size_t)block[1].count * sizeof(WorkbookArea));
+  block->count = cut;
+  measure_block(block);
+  measure_block(block + 1);
+  merges->block_count++;
+  return true;
+}
+
+static void keep_merge(Merges *merges, WorkbookArea *slot, WorkbookArea area) {
+  *slot = area;
   int32_t height = area.bottom - area.top + 1;
   if (height > merges->tallest) {
+    merges->second = merges->tallest;
     merges->tallest = height;
+    merges->peak = area;
+  } else if (height > merges->second) {
+    merges->second = height;
+  }
+}
+
+/* Edits compact survivors into the original logical slots. */
+static void truncate_merges(Merges *merges, int32_t count) {
+  merges->count = count;
+  while (merges->block_count &&
+         merges->blocks[merges->block_count - 1].first >= count) {
+    free(merges->blocks[--merges->block_count].items);
+  }
+  if (!merges->block_count && !merges->items) {
+    merges->room = 0;
+  }
+  for (int32_t i = 0; i < merges->block_count; i++) {
+    MergeBlock *block = &merges->blocks[i];
+    if (block->first + block->count > count) {
+      block->count = count - block->first;
+    }
+    measure_block(block);
   }
 }
 
@@ -1456,17 +1567,41 @@ bool workbook_add_merge(Workbook *book, Sheet *sheet, const WorkbookArea *area) 
   if (!merges) {
     return false;
   }
-  void *items = merges->items;
-  bool room =
-      workbook_grow(book, &items, &merges->room, merges->count, sizeof(WorkbookArea));
-  merges->items = items;
-  if (!room) {
-    return false;
+  int32_t index = merges->block_count ? merge_block(merges, area->top) : 0;
+  MergeBlock *block = merges->block_count ? &merges->blocks[index] : NULL;
+  WorkbookArea *items = block ? block->items : merges->items;
+  int32_t count = block ? block->count : merges->count;
+  int32_t at = merge_from(items, count, area->top);
+  if (count == MERGE_BLOCK) {
+    if (!split_merges(book, merges, index, at)) {
+      return false;
+    }
+    block = &merges->blocks[index];
+    if (at >= block->count) {
+      at -= block->count;
+      block++;
+      index++;
+    }
+    items = block->items;
+    count = block->count;
+  } else if (!block) {
+    void *memory = items;
+    if (!workbook_grow(book, &memory, &merges->room, count, sizeof(WorkbookArea))) {
+      return false;
+    }
+    items = merges->items = memory;
   }
-  int32_t at = merge_from(merges, area->top);
-  memmove(&merges->items[at + 1], &merges->items[at],
-          (size_t)(merges->count - at) * sizeof(WorkbookArea));
-  keep_merge(merges, at, *area);
+  memmove(items + at + 1, items + at, (size_t)(count - at) * sizeof *items);
+  if (block) {
+    block->count++;
+    if (area->bottom > block->bottom) {
+      block->bottom = area->bottom;
+    }
+    for (int32_t i = index + 1; i < merges->block_count; i++) {
+      merges->blocks[i].first++;
+    }
+  }
+  keep_merge(merges, &items[at], *area);
   merges->count++;
   return true;
 }
@@ -1491,18 +1626,18 @@ static void shift_things(Workbook *book, Sheet *sheet, const FormulaEdit *edit) 
       sheet->merges && sheet->merges->count ? workbook_own_merges(book, sheet) : NULL;
   int32_t kept = 0;
   if (merges) {
-    merges->tallest = 0;
+    merges->tallest = merges->second = 0;
   }
   for (int32_t at = 0; merges && at < merges->count; at++) {
-    WorkbookArea area = merges->items[at];
+    WorkbookArea area = *workbook_merge_at(merges, at);
     bool stays = edit->rows ? workbook_shift_ends(edit, limit, &area.top, &area.bottom)
                             : workbook_shift_ends(edit, limit, &area.left, &area.right);
     if (stays && (area.top != area.bottom || area.left != area.right)) {
-      keep_merge(merges, kept++, area);
+      keep_merge(merges, workbook_merge_at(merges, kept++), area);
     }
   }
   if (merges) {
-    merges->count = kept;
+    truncate_merges(merges, kept);
   }
   int32_t count = sheet->objects ? sheet->objects->count : 0;
   WorkbookObject *objects =
@@ -1771,22 +1906,54 @@ bool workbook_style(Workbook *book, int32_t at, const WorkbookArea *area, uint32
          workbook_changed(book);
 }
 
+static const WorkbookArea *merge_overlap(const Merges *merges,
+                                         const WorkbookArea *area) {
+  if (!merges || !merges->count) {
+    return NULL;
+  }
+  /* A single region label may span the entire report. Check it separately
+   * only when it precedes every other possible match, preserving file order. */
+  int32_t height = merges->second ? merges->second : 1;
+  int32_t row = area->top - height + 1;
+  if (merges->tallest > height && merges->peak.top < row &&
+      workbook_areas_meet(&merges->peak, area)) {
+    return &merges->peak;
+  }
+  int32_t first = merges->block_count ? merge_block(merges, row) : 0;
+  int32_t blocks = merges->block_count ? merges->block_count : 1;
+  for (int32_t i = first; i < blocks; i++) {
+    const MergeBlock *block = merges->block_count ? &merges->blocks[i] : NULL;
+    const WorkbookArea *items = block ? block->items : merges->items;
+    int32_t count = block ? block->count : merges->count;
+    if (items[0].top > area->bottom) {
+      break;
+    }
+    if (block && block->bottom < area->top) {
+      continue;
+    }
+    int32_t at = i == first ? merge_from(items, count, row) : 0;
+    for (; at < count && items[at].top <= area->bottom; at++) {
+      if (workbook_areas_meet(&items[at], area)) {
+        return &items[at];
+      }
+    }
+  }
+  return NULL;
+}
+
 bool workbook_merged(const Workbook *book, int32_t at, int32_t row, int32_t column,
                      WorkbookArea *area) {
   const Sheet *sheet = sheet_at(book, at);
-  const Merges *merges = sheet ? sheet->merges : NULL;
-  if (!merges) {
+  if (row < 0 || column < 0) {
     return false;
   }
-  for (int32_t i = merge_from(merges, row - merges->tallest + 1);
-       i < merges->count && merges->items[i].top <= row; i++) {
-    const WorkbookArea *found = &merges->items[i];
-    if (row <= found->bottom && column >= found->left && column <= found->right) {
-      *area = *found;
-      return true;
-    }
+  WorkbookArea cell = {row, column, row, column};
+  const WorkbookArea *found = sheet ? merge_overlap(sheet->merges, &cell) : NULL;
+  if (!found) {
+    return false;
   }
-  return false;
+  *area = *found;
+  return true;
 }
 
 bool workbook_merge(Workbook *book, int32_t at, const WorkbookArea *area) {
@@ -1795,14 +1962,8 @@ bool workbook_merge(Workbook *book, int32_t at, const WorkbookArea *area) {
       (area->top == area->bottom && area->left == area->right)) {
     return false;
   }
-  /* No earlier merge can reach the new area's first row. */
-  const Merges *merges = old->merges;
-  int32_t first = merges ? merge_from(merges, area->top - merges->tallest + 1) : 0;
-  for (int32_t i = first;
-       merges && i < merges->count && merges->items[i].top <= area->bottom; i++) {
-    if (workbook_areas_meet(&merges->items[i], area)) {
-      return false;
-    }
+  if (merge_overlap(old->merges, area)) {
+    return false;
   }
   Cells cells = workbook_hold_cells(&old->cells);
   Cursor cursor = workbook_cursor(&cells, area);
@@ -1831,14 +1992,15 @@ bool workbook_unmerge(Workbook *book, int32_t at, const WorkbookArea *area) {
     return false;
   }
   int32_t kept = 0;
-  merges->tallest = 0;
+  merges->tallest = merges->second = 0;
   for (int32_t i = 0; i < merges->count; i++) {
-    if (!workbook_areas_meet(&merges->items[i], area)) {
-      keep_merge(merges, kept++, merges->items[i]);
+    const WorkbookArea *item = workbook_merge_at(merges, i);
+    if (!workbook_areas_meet(item, area)) {
+      keep_merge(merges, workbook_merge_at(merges, kept++), *item);
     }
   }
   bool found = kept < merges->count;
-  merges->count = kept;
+  truncate_merges(merges, kept);
   return found && workbook_changed(book);
 }
 

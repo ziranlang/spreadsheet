@@ -49,7 +49,7 @@ WorkbookClip *workbook_copy(Workbook *book, int32_t at, const WorkbookArea *area
     workbook_store(book, &clip->cells, row, column, made);
   }
   for (int32_t i = 0; sheet->merges && i < sheet->merges->count; i++) {
-    WorkbookArea merge = sheet->merges->items[i];
+    WorkbookArea merge = *workbook_merge_at(sheet->merges, i);
     if (merge.top >= area->top && merge.bottom <= area->bottom &&
         merge.left >= area->left && merge.right <= area->right) {
       Sheet holder;
@@ -144,7 +144,7 @@ bool workbook_paste(Workbook *book, int32_t at, int32_t row, int32_t column,
       workbook_unmerge(book, at, &area);
     }
     for (int32_t i = 0; clip->merges && i < clip->merges->count; i++) {
-      WorkbookArea merge = clip->merges->items[i];
+      WorkbookArea merge = *workbook_merge_at(clip->merges, i);
       merge.top += row;
       merge.bottom += row;
       merge.left += column;

@@ -907,8 +907,8 @@ static void move_around(Workbook *book, const Merges *merges, Around *around,
   }
   around->count = kept;
   while (merges && around->next < merges->count &&
-         merges->items[around->next].top <= row) {
-    const WorkbookArea *area = &merges->items[around->next++];
+         workbook_merge_at(merges, around->next)->top <= row) {
+    const WorkbookArea *area = workbook_merge_at(merges, around->next++);
     void *items = (void *)around->items;
     if (area->bottom < row ||
         !workbook_grow(book, &items, &around->room, around->count, sizeof area)) {
@@ -987,9 +987,10 @@ static void write_rows(SheetOutput *of) {
     add_cut(of, (int64_t)sheet->rows->items[at].last + 1);
   }
   for (int32_t at = 0; sheet->merges && at < sheet->merges->count; at++) {
-    add_cut(of, sheet->merges->items[at].top);
-    add_cut(of, (int64_t)sheet->merges->items[at].top + 1);
-    add_cut(of, (int64_t)sheet->merges->items[at].bottom + 1);
+    const WorkbookArea *area = workbook_merge_at(sheet->merges, at);
+    add_cut(of, area->top);
+    add_cut(of, (int64_t)area->top + 1);
+    add_cut(of, (int64_t)area->bottom + 1);
   }
   for (int32_t at = 0; at < of->pieces.count; at++) {
     add_cut(of, of->pieces.items[at].row);

@@ -369,7 +369,7 @@ static zx_value sheet_layout(zx_value self, zx_value arguments) {
                                  zxv_number(cursor.column)));
   }
   for (int32_t i = 0; sheet->merges && i < sheet->merges->count; i++) {
-    zxv_append(merges, area_record(&sheet->merges->items[i]));
+    zxv_append(merges, area_record(workbook_merge_at(sheet->merges, i)));
   }
   zx_value result =
       zxv_record("cells", cells, "merges", merges, "styles", layout.styles);
