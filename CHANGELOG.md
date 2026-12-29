@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Open and save mixed spreadsheets faster by reducing XML copying.
+
 - Keep Excel text escapes within rich-text runs and preserve outer whitespace when editing inline strings, including explicit default spacing.
 - Preserve spaces after tabs in ODS cells and open long runs of spaces faster.
 

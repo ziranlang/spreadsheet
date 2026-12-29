@@ -304,17 +304,18 @@ static bool read_name(XmlReader *reader, XmlText *out, size_t *prefix, size_t *n
   if (!length || length > 1024 || colon + 1 == reader->at) {
     return false;
   }
-  const char *text = (const char *)reader->bytes;
-  *prefix = out->length;
-  if (colon) {
-    xml_put_bytes(out, text + start, colon - start);
-    start = colon + 1;
+  /* Store prefix and local name in a single allocation and copy. */
+  if (!reserve(out, length + 2)) {
+    return false;
   }
-  xml_put_bytes(out, "", 1);
-  *name = out->length;
-  xml_put_bytes(out, text + start, reader->at - start);
-  xml_put_bytes(out, "", 1);
-  return !out->failed;
+  *prefix = out->length;
+  size_t offset = out->length + !colon;
+  *name = colon ? offset + (colon - start) + 1 : offset;
+  memcpy(out->text + offset, reader->bytes + start, length);
+  out->text[*name - 1] = 0;
+  out->length = offset + length + 1;
+  out->text[out->length - 1] = out->text[out->length] = 0;
+  return true;
 }
 
 /* Reads what follows "&". */
@@ -639,6 +640,47 @@ XmlEvent xml_next(XmlReader *reader) {
       reader->text_length = reader->store.length;
       return XML_TEXT;
     }
+    unsigned char next =
+        reader->at + 1 < reader->length ? reader->bytes[reader->at + 1] : 0;
+    if (next == '/') {
+      /* Match the already validated qualified name directly. Leave the last
+       * text in store so scalar cells can consume it without another copy. */
+      if (!reader->depth) {
+        return fail(reader, "An end tag has no element");
+      }
+      const char *open = reader->open_names.text + reader->open[reader->depth - 1].name;
+      size_t length = strlen(open);
+      const char *prefix = open + length + 1;
+      reader->at += 2;
+      if (*prefix) {
+        size_t n = strlen(prefix);
+        if (reader->length - reader->at <= n ||
+            memcmp(reader->bytes + reader->at, prefix, n) ||
+            reader->bytes[reader->at + n] != ':') {
+          return fail(reader, "Start and end tag do not match");
+        }
+        reader->at += n + 1;
+      }
+      if (reader->length - reader->at <= length ||
+          memcmp(reader->bytes + reader->at, open, length)) {
+        return fail(reader, "Start and end tag do not match");
+      }
+      reader->at += length;
+      skip_space(reader);
+      if (!looking_at(reader, ">")) {
+        return fail(reader, "Start and end tag do not match");
+      }
+      reader->at++;
+      return close_element(reader);
+    }
+    if (next != '!' && next != '?') {
+      if (!reader->depth && reader->started) {
+        return fail(reader, "The document has more than one root");
+      }
+      reader->started = true;
+      reader->at++;
+      return open_element(reader);
+    }
     if (looking_at(reader, "<!--") || looking_at(reader, "<?")) {
       bool comment = looking_at(reader, "<!--");
       reader->at += comment ? 4 : 2;
@@ -662,28 +704,8 @@ XmlEvent xml_next(XmlReader *reader) {
       if (reader->started || !skip_type(reader)) {
         return fail(reader, "A document type does not end");
       }
-    } else if (looking_at(reader, "</")) {
-      size_t prefix, name;
-      reader->at += 2;
-      reader->store.length = 0;
-      if (!read_name(reader, &reader->store, &prefix, &name) || !reader->depth) {
-        return fail(reader, "An end tag has no element");
-      }
-      skip_space(reader);
-      const char *open = reader->open_names.text + reader->open[reader->depth - 1].name;
-      if (!looking_at(reader, ">") || strcmp(open, reader->store.text + name) ||
-          strcmp(open + strlen(open) + 1, reader->store.text + prefix)) {
-        return fail(reader, "Start and end tag do not match");
-      }
-      reader->at++;
-      return close_element(reader);
     } else {
-      if (!reader->depth && reader->started) {
-        return fail(reader, "The document has more than one root");
-      }
-      reader->started = true;
-      reader->at++;
-      return open_element(reader);
+      return fail(reader, "Unknown markup");
     }
   }
   if (reader->problem || reader->depth || !reader->started) {
@@ -741,6 +763,15 @@ const char *xml_content(XmlReader *reader, size_t *length) {
   for (;;) {
     XmlEvent event = xml_next(reader);
     if (event == XML_TEXT) {
+      if (!all.length && !all.failed && reader->depth == depth &&
+          reader->text == reader->store.text && looking_at(reader, "</")) {
+        xml_free(&all);
+        if (xml_next(reader) != XML_CLOSE) {
+          return NULL;
+        }
+        *length = reader->store.length;
+        return reader->store.text;
+      }
       xml_put_bytes(&all, reader->text, reader->text_length);
     } else if (event == XML_CLOSE && reader->depth < depth) {
       break;

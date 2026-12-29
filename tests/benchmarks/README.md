@@ -43,3 +43,25 @@ These single `text:s` runs isolate expansion, excluding ZIP and workbook loading
 | 2 | 0.833 | 0.556 | 1.50× |
 | 4,096 | 23.127 | 0.935 | 24.74× |
 | 32,765 | 180.959 | 1.089 | 166.17× |
+
+## Mixed XLSX open and edited save
+
+Run `python3 tests/benchmarks/mixed.py` in the module with Git history available.
+The two-sheet openpyxl fixture has 400 data rows, styled decimal prices, integers,
+formulas, booleans, accented names, XML entities and multiline notes. The test
+changes A201, checks 400 names, totals and flags before editing and after reopening,
+and compares every uncompressed part against the input with only the expected
+text and whitespace attribute changed. All 96 saves must match byte for byte.
+
+GCC 14.2 `-O2`, Linux x86-64, Formula `6b25779`, ZIP `4ff3bbd`. Both executables
+link identical engine objects except for `xml.c`. Two baseline/current/current/baseline
+cycles give 44 measured samples per version after one warm-up per process. Median
+CPU time excludes checks, editing, file I/O and reopening. Timing separate runs was
+noisy, so use the interleaved comparison.
+
+| Operation | 59a7717 µs | Direct end-tag matching and scalar reads µs | Speedup |
+| --- | ---: | ---: | ---: |
+| Open | 3277.5 | 2774.0 | 1.18× |
+| Edited save including compression | 2876.5 | 2510.0 | 1.15× |
+
+The 20,109-byte output had SHA-256 `4987b626ebef70257b9da490e0c7b26c70c3347ad371507f70b1aca2e07339f4` for both versions.
