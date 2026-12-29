@@ -7,7 +7,7 @@
   "dependencies": {
     "ziran/csv": "b1783063bba82d3b225c2a8a209f233d11e9c9de",
     "ziran/formula": "91d4597543841b239732e824e7bd120ba1703a84",
-    "ziran/zip": "c59b446c56444764f8adfc0307e3ff2e03d34104"
+    "ziran/zip": "3b87a1d12b50e07ca4b16c8c59af58c8b9eb5b33"
   },
   "entries": {
     "workbook": {
