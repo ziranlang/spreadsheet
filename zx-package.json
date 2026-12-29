@@ -6,8 +6,8 @@
   "description": "Spreadsheet documents with calculation, looks, undo and files.",
   "dependencies": {
     "ziran/csv": "b1783063bba82d3b225c2a8a209f233d11e9c9de",
-    "ziran/formula": "525617e645f34ea37fedb3dd239e9db0135ae537",
-    "ziran/zip": "c6a8ad2fa9f6772aaa6b978f3afd94ac51d32594"
+    "ziran/formula": "91d4597543841b239732e824e7bd120ba1703a84",
+    "ziran/zip": "d5a89b69d3c5272bacddb72267d7e553dde79782"
   },
   "entries": {
     "workbook": {
