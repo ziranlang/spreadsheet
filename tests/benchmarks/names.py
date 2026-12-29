@@ -10,7 +10,9 @@ from construction import build, compare, run
 
 
 update = sys.argv[1:] == ['update']
-assert not sys.argv[1:] or update
+original = sys.argv[1:] == ['prune-original']
+prune = original or sys.argv[1:] == ['prune']
+assert not sys.argv[1:] or update or prune
 
 
 def check_names(path, count):
@@ -30,10 +32,15 @@ def check_names(path, count):
 
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
-    tools = build(folder, 'price_names.c', '2013527' if update else '6f84c84',
+    revision = 'cddc1d3' if prune else '2013527' if update else '6f84c84'
+    if original:
+        revision = '6f84c84'
+    tools = build(folder, 'price_names.c', revision,
                   [run.ROOT / 'document.c', run.ROOT / 'links.c'])
-    print('names total_us define_us populate_us evaluate_us')
+    phase = 'remove' if prune else 'update' if update else 'define'
+    print(f'names total_us {phase}_us populate_us evaluate_us')
     for tool in tools:
         subprocess.run([tool], check=True)
-    for count in ((100, 500, 2000, 5000) if update else (100, 500, 2000)):
-        compare(tools, count, folder / 'prices.ods', check_names, *sys.argv[1:])
+    counts = (100, 250, 500) if prune else (100, 500, 2000)
+    for count in counts + ((5000,) if update else ()):
+        compare(tools, count, folder / 'prices.ods', check_names, *(['prune'] if prune else sys.argv[1:]))

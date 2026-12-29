@@ -27,6 +27,14 @@ static void duplicates(void) {
   assert(workbook_set_name(book, "rate", -1, NULL, 0));
   expect(book, 1, 0, 2);
   expect(book, 0, 0, 3);
+  assert(workbook_set_name(book, "rate", 0, NULL, 0));
+  expect(book, 0, 0, 3);
+  assert(workbook_set_name(book, "rate", 0, NULL, 0));
+  expect(book, 0, 0, 2);
+  assert(workbook_set_name(book, "rate", -1, NULL, 0));
+  assert(workbook_value(book, 0, 0, 0).kind == FORMULA_ERROR);
+  assert(workbook_set_name(book, "rate", -1, "=8", 2));
+  expect(book, 0, 0, 8);
   workbook_free(book);
 }
 
@@ -85,7 +93,8 @@ int main(int argc, char **argv) {
     return 0;
   }
   bool update = argc == 4 && !strcmp(argv[3], "update");
-  assert(argc == 3 || update);
+  bool prune = argc == 4 && !strcmp(argv[3], "prune");
+  assert(argc == 3 || update || prune);
   int count = atoi(argv[1]);
   for (int trial = 0; trial < 5; trial++) {
     Workbook *book = workbook_create(NULL);
@@ -103,20 +112,32 @@ int main(int argc, char **argv) {
       int n = snprintf(formula, sizeof formula, "=price_%05d*2", i);
       assert(workbook_set_cell(book, 0, i, 0, formula, n));
     }
-    if (update) {
+    if (prune) {
+      for (int i = 0; i < count; i++) {
+        char name[40];
+        snprintf(name, sizeof name, "Old_%05d", i * 37 % count);
+        assert(workbook_set_name(book, name, -1, "=0", 2));
+      }
+    }
+    if (update || prune) {
       for (int i = 0; i < count; i++) {
         expect(book, 0, i, (i + 1) * 2);
       }
       start = clock();
       for (int i = 0; i < count; i++) {
         char name[40], value[40];
+        if (prune) {
+          snprintf(name, sizeof name, "old_%05d", i);
+          assert(workbook_set_name(book, name, -1, NULL, 0));
+          continue;
+        }
         snprintf(name, sizeof name, "Price_%05d", i);
         int n = snprintf(value, sizeof value, "=%d", i + 2);
         assert(workbook_set_name(book, name, -1, value, n));
       }
       defined = clock();
     }
-    clock_t ready = update ? defined : clock();
+    clock_t ready = update || prune ? defined : clock();
     for (int i = 0; i < count; i++) {
       expect(book, 0, i, (i + 1 + update) * 2);
     }

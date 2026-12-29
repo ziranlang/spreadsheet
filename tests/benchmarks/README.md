@@ -184,7 +184,7 @@ for definition order, expressions, formulas and cached values. The engine
 reopens and recalculates each file. Separate checks cover duplicate imports,
 local and global precedence, signed input, case and accent handling, deletion,
 sheet copying and undo. The sorted index costs one key per name plus spare
-capacity. Out-of-order inserts can still shift a long suffix, and deletion
+capacity. Out-of-order inserts can still shift a long suffix, and deleting a sheet
 requires rebuilding the index on the next lookup.
 
 `python3 tests/benchmarks/names.py update` starts timing after reading the
@@ -203,3 +203,22 @@ evaluation builds links again. The same ODS checks use the updated prices.
 Reading a formula after every price change still requires rebuilding links.
 A separate regression redirects a name between cells, then edits the new source
 and verifies the dependent formula changes again.
+
+`python3 tests/benchmarks/names.py prune-original` adds one obsolete definition
+per price before timing. It removes those definitions in numeric order and
+recalculates all retained prices. `prune` runs the same comparison against
+`cddc1d3`, where repeated deletion regressed because every lookup after deletion
+sorted all remaining keys. Each column below is a separate paired run, including
+recalculation, in median CPU µs. The two baselines share the same current code.
+
+| Removed / retained | Original `6f84c84` → current | Indexed `cddc1d3` → current |
+| ---: | ---: | ---: |
+| 100 / 100 | 694 → 158 | 3028.5 → 179 |
+| 250 / 250 | 3900 → 450.5 | 24332.5 → 647.5 |
+| 500 / 500 | 15390 → 958.5 | 96500 → 1134 |
+
+At 500 removals, deletion alone fell from 4649.5 to 408 µs against the original
+and from 95529 to 481 µs against the intermediate index. The index now moves
+the affected suffix and repairs the swapped entry, preserving duplicate order.
+Removing many keys can still move a quadratic number of bytes. Both runs
+verify that only the expected definitions remain in the saved ODS.

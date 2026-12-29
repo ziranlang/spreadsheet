@@ -1034,6 +1034,28 @@ int32_t workbook_name_index(Workbook *book, int32_t sheet, const char *name,
   return names->order[at].index;
 }
 
+/* The setter removes the first match and fills its slot with the last item.
+ * Move the corresponding key back past any duplicates it now precedes. */
+void workbook_remove_name(Names *names, int32_t index) {
+  const Name *item = &names->items[index];
+  int32_t at = name_bound(names, item->sheet, item->name, strlen(item->name), false);
+  NameKey *order = names->order;
+  names->indexed--;
+  memmove(order + at, order + at + 1, (size_t)(names->indexed - at) * sizeof *order);
+  names->count--;
+  if (index != names->count) {
+    Name moved = names->items[names->count];
+    names->items[index] = moved;
+    at = name_bound(names, moved.sheet, moved.name, strlen(moved.name), true) - 1;
+    NameKey key = {moved.name, moved.sheet, index};
+    while (at && compare_names(&order[at - 1], &key) > 0) {
+      order[at] = order[at - 1];
+      at--;
+    }
+    order[at] = key;
+  }
+}
+
 static const FormulaTree *find_name(void *state, int32_t sheet, const char *name,
                                     uint32_t length, int32_t *row, int32_t *column,
                                     int32_t *home) {

@@ -1202,8 +1202,7 @@ bool workbook_set_name(Workbook *book, const char *name, int32_t sheet,
   if (at < names->count) {
     workbook_drop_formula(names->items[at].formula);
     if (!formula) {
-      names->items[at] = names->items[--names->count];
-      names->indexed = 0;
+      workbook_remove_name(names, at);
     }
   } else if (formula) {
     void *items = realloc(names->items, (size_t)(names->count + 1) * sizeof(Name));

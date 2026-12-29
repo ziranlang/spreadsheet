@@ -452,6 +452,7 @@ const char *workbook_shown_format(const Cell *cell, const char *format);
 /* Forgets who reads what and marks every formula. */
 int32_t workbook_name_index(Workbook *book, int32_t sheet, const char *name,
                             size_t length, bool last);
+void workbook_remove_name(Names *names, int32_t index);
 void workbook_unlink(Workbook *book);
 /* Keeps the results of a file just read for formulas that cannot be calculated. */
 void workbook_keep_results(Workbook *book);
