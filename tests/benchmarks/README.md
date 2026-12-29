@@ -68,7 +68,7 @@ The 20,109-byte output had SHA-256 `4987b626ebef70257b9da490e0c7b26c70c3347ad371
 
 ### Mixed XLSX phase profile
 
-Run `python3 tests/benchmarks/mixed.py` with GNU ld and Git history available.
+The original `mixed.py` comparison used GNU ld and Git history.
 The same fixture now runs at 400 and 4,000 data rows (2,400 and 24,000 data
 cells). The baseline uses `f4d67ae:xml.c`. Both builds share all other objects,
 including Formula `42299ab` and ZIP `0c1487a`. The interleaving, warm-up and
@@ -103,6 +103,31 @@ Besides comparing every part, openpyxl reopens each distinct output and checks
 all data rows, formula text, boolean types, price formats and the Notes sheet.
 The C engine checks the computed totals. `ZIRAN_BUILD_JOBS=1 python3 tests/run.py xml`
 adds ten strict Expat comparisons for names, whitespace and invalid input.
+
+### Mixed XLSX reader follow-up
+
+`taskset -c 31 python3 tests/benchmarks/mixed.py` now compares `024ceaf:xml.c`
+with the current reader. Choose an available logical CPU. The same 44-sample
+protocol and files above gave these median process CPU times in µs. Formula
+was `8b45675`. Both executables linked one common object containing ZIP
+(the checkout at `7dce2b1` had concurrent deflate work). Absolute compression
+times may differ when repeating this run. The reader phase excludes ZIP reads.
+
+| Phase | 400 before | 400 after | 4,000 before | 4,000 after |
+| --- | ---: | ---: | ---: | ---: |
+| Open | 1580.5 | 1513 | 14894.5 | 14012 |
+| XLSX reader excluding ZIP reads | 1403.5 | 1336 | 13515 | 12511 |
+| Edited save | 1288 | 1197.5 | 10495.5 | 9639.5 |
+| Worksheet patch and other save work | 405.5 | 316 | 4354 | 3463.5 |
+
+Parsing accounted for 91% of open time at 4,000 rows. Directly storing bare
+one-letter tags and simple attributes and retaining scratch space for empty
+formula results improved parsing 1.08× and patching 1.26× at that size.
+All 96 outputs per size retained the hashes above. Sheets using prefixed
+tags or extensive rich text may see smaller gains. Compression remains the
+largest save phase. `ZIRAN_BUILD_JOBS=1 python3 tests/xlsx_text.py` compares
+six inline and scalar strings split by comments, CDATA and entities with
+openpyxl, then checks a neighboring edit and an empty formula cache.
 
 ### Shared strings and fresh XLSX export
 

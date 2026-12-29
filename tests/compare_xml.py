@@ -23,6 +23,11 @@ SOUND = [
 
 # Workbook-style names, inherited namespaces and boundaries of plain ASCII runs.
 STRICT = [
+    b'<c r="" t="str" s="7"><v>a&amp;b</v></c>',
+    b'<c r="A2" xmlns:q="urn:one" q:r="Q3" t="a&#9;b" s="1"/>',
+    b'<c r="A1" r = "B2"/>', b'<c r="unterminated', b'<c r="A<2"/>',
+    b'<r xmlns="urn:one"><x xmlns="urn:two"><v>1</v></x><v>2</v></r>',
+
     b'<row><c r="A201" t="inlineStr"><is><t xml:space="preserve"> A &amp; B </t></is></c></row>',
     b'<r xmlns="urn:one"><v>12.5</v><v xmlns="urn:two"/><v>3</v></r>',
     b'<r xmlns:p="urn:one"><p:v>1</p:v><v>2</v><p:v/></r>',

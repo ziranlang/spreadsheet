@@ -475,6 +475,27 @@ static XmlEvent open_element(XmlReader *reader) {
   reader->store.length = 0;
   reader->attribute_count = 0;
   reader->space_start = reader->space_end = 0;
+  /* Most worksheet values, formulas and text runs start with a bare one-letter
+   * tag. Put its name straight on the stack, inheriting the default namespace. */
+  if (reader->length - reader->at >= 2 && reader->bytes[reader->at + 1] == '>' &&
+      reader->bytes[reader->at] >= 'a' && reader->bytes[reader->at] <= 'z') {
+    XmlText *names = &reader->open_names;
+    if (!reserve(names, 3)) {
+      return fail(reader, "Out of memory");
+    }
+    resolve(reader, "", &reader->space, &reader->element_address);
+    int at = reader->depth++;
+    reader->open[at].declared = reader->declared_count;
+    reader->open[at].space = reader->space;
+    reader->open[at].name = names->length;
+    reader->name = names->text + names->length;
+    names->text[names->length++] = (char)reader->bytes[reader->at];
+    names->text[names->length++] = 0;
+    names->text[names->length++] = 0;
+    names->text[names->length] = 0;
+    reader->at += 2;
+    return XML_OPEN;
+  }
   if (!read_name(reader, &reader->store, &prefix, &name)) {
     return fail(reader, "An element has no valid name");
   }
@@ -500,6 +521,38 @@ static XmlEvent open_element(XmlReader *reader) {
     }
     XmlAttribute *attribute = &reader->attributes[reader->attribute_count];
     size_t *own = &prefixes[reader->attribute_count];
+    /* Coordinates, types and styles usually have a one-letter name and a
+     * simple quoted value. Scan without committing until the closing quote.
+     * Keep the normal duplicate and namespace checks below. */
+    const unsigned char *raw_name = reader->bytes + reader->at;
+    size_t remaining = reader->length - reader->at;
+    if (remaining >= 4 && raw_name[0] >= 'a' && raw_name[0] <= 'z' &&
+        raw_name[1] == '=' && raw_name[2] == '"') {
+      size_t end = 3;
+      while (end < remaining && raw_name[end] >= 32 && raw_name[end] < 128 &&
+             raw_name[end] != '"' && raw_name[end] != '&' && raw_name[end] != '<') {
+        end++;
+      }
+      if (end < remaining && raw_name[end] == '"') {
+        XmlText *store = &reader->store;
+        if (!reserve(store, end + 1)) {
+          return fail(reader, "Out of memory");
+        }
+        *own = store->length;
+        attribute->name = *own + 1;
+        attribute->value = *own + 3;
+        attribute->length = end - 3;
+        char *dest = store->text + *own;
+        dest[0] = dest[2] = 0;
+        dest[1] = (char)raw_name[0];
+        memcpy(dest + 3, raw_name + 3, end - 3);
+        dest[end] = dest[end + 1] = 0;
+        store->length += end + 1;
+        reader->at += end + 1;
+        reader->attribute_count++;
+        continue;
+      }
+    }
     if (!read_name(reader, &reader->store, own, &attribute->name)) {
       return fail(reader, "An attribute has no valid name");
     }
@@ -793,6 +846,13 @@ const char *xml_content(XmlReader *reader, size_t *length) {
       xml_free(&all);
       return NULL;
     }
+  }
+  /* Empty cached results are common after formula export. Keep the scratch
+   * allocation for the next cell instead of exchanging it for an empty one. */
+  if (!all.length && !all.failed) {
+    xml_free(&all);
+    *length = 0;
+    return "";
   }
   xml_put_bytes(&all, "", 0);
   xml_free(&reader->store);

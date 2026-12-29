@@ -62,9 +62,35 @@ def check(exe, folder, original):
                 assert dst.read(name) == expected, name
 
 
+def split_values(exe, folder):
+    base, source, saved = (folder / name for name in ('base.xlsx', 'split.xlsx', 'saved.xlsx'))
+    book = openpyxl.Workbook()
+    book.active.append(['marker', 'old', '=2+3'])
+    book.save(base)
+    # Compare both scalar and inline strings across CDATA, comments and entities.
+    for element in (b'<is><t>%s</t></is>', b'<v>%s</v>'):
+        for content in (b'caf&#233;<![CDATA[<&>]]>tail', b'one<!--gap-->two&amp;three',
+                        b'<![CDATA[first]]>&#10;last'):
+            with ZipFile(base) as src, ZipFile(source, 'w') as dst:
+                for name in src.namelist():
+                    data = src.read(name)
+                    if name == SHEET:
+                        old = b'<c r="A1" t="inlineStr"><is><t>marker</t></is></c>'
+                        assert data.count(old) == 1
+                        kind = b'str' if element.startswith(b'<v>') else b'inlineStr'
+                        data = data.replace(old, b'<c r="A1" t="%s">%s</c>' % (kind, element % content))
+                    dst.writestr(name, data)
+            expected = openpyxl.load_workbook(source).active['A1'].value
+            assert expected and openpyxl.load_workbook(source, data_only=True).active['C1'].value is None
+            subprocess.run([exe, source, saved, expected, 'new'], check=True)
+            assert list(openpyxl.load_workbook(saved).active.values) == [(expected, 'new', '=2+3')]
+            assert openpyxl.load_workbook(saved, data_only=True).active['C1'].value is None
+
+
 if __name__ == '__main__':
     exe, = run.build([run.HERE / 'cell_text.c'])
     with tempfile.TemporaryDirectory() as tmp:
+        split_values(exe, Path(tmp))
         for old in ('old', ' old ', 'extension', 'default', 'plain'):
             check(exe, Path(tmp), old)
-    print('XLSX rich runs and five inline whitespace edits passed')
+    print('XLSX rich runs, six split strings and five inline whitespace edits passed')

@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([*flags, *wraps, '-r', '-nostdlib', HERE / 'mixed.c',
                     *(p for p in run.SOURCES if p.name != 'xml.c'), '-o', common], check=True)
     baseline = Path(tmp) / 'baseline'
-    previous = subprocess.check_output(['git', 'show', 'f4d67ae:xml.c'], cwd=run.ROOT)
+    previous = subprocess.check_output(['git', 'show', '024ceaf:xml.c'], cwd=run.ROOT)
     subprocess.run([*flags, common, '-I', run.ROOT, '-x', 'c', '-', '-lm', '-o', baseline],
                    input=previous, check=True)
     subprocess.run([*flags, common, run.ROOT / 'xml.c', '-lm', '-o', exe], check=True)
